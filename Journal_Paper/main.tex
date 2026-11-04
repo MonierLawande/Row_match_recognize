@@ -110,23 +110,21 @@
 \begin{abstract}
 SQL:2016 introduced \texttt{MATCH\_RECOGNIZE} to find user-defined patterns
 in ordered table rows. In Pandas, the same task usually needs loops or a
-combination of grouping, shifts, and Boolean masks. We present an extended
+combination of grouping, shifts, and conditional filters. We present an extended
 SQL-in-Pandas engine that takes an SQL query and a DataFrame and returns a
 result DataFrame in the same Python process. It supports a tested subset of row pattern
 recognition in the \texttt{FROM} clause, including partitioning, ordering,
 pattern definitions, measures, and match-control modes. The engine parses the
-query, compiles the pattern into finite automata, and uses vectorized
-operations when the query allows them. Other supported cases use general
-evaluation or exact search with explicit limits. We compare the engine with
+query and compiles the pattern into finite automata. We compare the engine with
 Trino~473 and Oracle~21c Enterprise Edition on five pattern families and six sizes of the
 Amazon UK Products dataset, up to 2,222,742 rows. All 30 pattern--size combinations return
 identical normalized results across the three systems. Mean execution time
 per combination is 0.17 seconds for the proposed engine, 1.04 for Oracle, and
-1.98 for Trino. A separate Amazon Reviews 2023 study reaches 227,899,533 rows,
-and the engine completes all 35 combinations. These results support SQL row
-pattern analysis within Pandas under the tested single-core, single-partition
-conditions. Exact search can still be costly, and the input and output must
-fit in memory.
+1.98 for Trino. A separate Amazon Reviews 2023 study runs the same five pattern
+families on seven sizes, up to 227,899,533 rows, and the engine completes all
+35 pattern--size combinations. These findings show that declarative
+row pattern recognition can run directly on Pandas DataFrames and return the
+same results as established SQL engines, for data that fits in memory.
 \end{abstract}
 
 \begin{keyword}
@@ -157,7 +155,7 @@ Pandas is widely used for data analysis in Python~\cite{McKinney2010}.
 The Pandas API used in this work does not provide a native
 \texttt{MATCH\_RECOGNIZE} operator~\cite{pandas233api}.
 Users can combine operations such as \texttt{groupby}, \texttt{shift}, and
-Boolean masks to detect simple patterns. More complex patterns require code
+conditional filters to detect simple patterns. More complex patterns require code
 that handles row positions, repetitions, earlier matched rows, and where the
 next search starts. For example, finding three consecutive purchases with
 decreasing prices in each customer's history requires both price comparisons
@@ -193,11 +191,13 @@ The main contributions of this paper are as follows:
     R010-style subset of SQL:2016 \texttt{MATCH\_RECOGNIZE}. It covers
     pattern constructs, navigation, aggregates, output modes, and skip
     policies, with explicit validation and execution limits.
-  \item \textbf{Execution optimization.} We combine vectorized condition
-    evaluation, compiled matching and measure plans, bounded caching,
-    efficient output construction, and memory-saving techniques. Each
-    optimization is used only when its conditions are met. Differential
-    tests compare optimized and general evaluation.
+  \item \textbf{Execution optimization.} We introduce execution techniques
+    that make the engine faster and reduce its temporary memory use while
+    preserving SQL semantics. Conditions on the current row are checked on
+    whole columns at once instead of row by row, running aggregates such as
+    averages are updated as the match grows instead of being recalculated,
+    compiled patterns are reused across repeated queries, and results are
+    built without unnecessary intermediate copies.
   \item \textbf{Comprehensive experimental evaluation.} We evaluate
     correctness, SQL feature coverage, execution time, throughput, and
     memory use. The main benchmark compares the engine with Oracle~21c EE
@@ -227,8 +227,8 @@ splitting it into independent groups with \texttt{groupby}, so that each
 customer, sensor, or account is processed in time order. Within each group,
 pattern detection uses several operations: \texttt{shift} aligns
 a row with its neighbors, \texttt{diff} measures the change between consecutive
-rows, \texttt{rolling} computes windowed statistics, and Boolean masks combine
-these into conditions. These methods support filtering, grouping, and basic
+rows, \texttt{rolling} computes windowed statistics, and conditional filters
+combine these results to select the matching rows. These methods support filtering, grouping, and basic
 time-series analysis, but Pandas has no native row-pattern operator. Users must
 write the matching logic themselves or send the data to another engine. Custom
 code becomes harder to manage when patterns grow, require overlap control, or
