@@ -5009,19 +5009,40 @@ class EnhancedMatcher:
         self._condition_backtracking_gate = result
         return result
 
+    @staticmethod
+    def _single_label_choices(branches):
+        """Return the labels of A | B | ... in SQL order, or None for longer branches."""
+        labels = []
+        for _, items in branches:
+            if len(items) != 1 or items[0][0] != "var" or items[0][2:4] != (1, 1):
+                return None
+            labels.append(items[0][1])
+        return labels
+
     def _ast_needs_exact_search(self, node) -> bool:
         """A longest accepting DFA prefix can violate SQL choice order."""
         kind = node[0]
         if kind == "alt":
-            # A choice between single labels consumes exactly one row.
-            # Other alternatives must be tried in order, including the
-            # remaining suffix, before accepting a longer alternative.
-            if len(node[1]) > 1:
-                for _, items in node[1]:
-                    if (len(items) != 1 or items[0][0] != "var"
-                            or items[0][2:4] != (1, 1)):
-                        return True
-            return any(self._ast_needs_exact_search(branch) for branch in node[1])
+            if len(node[1]) == 1:
+                return self._ast_needs_exact_search(node[1][0])
+            # The DFA is sufficient when exactly one label can win per row.
+            # A boolean dot product tests overlap without a partition-sized
+            # temporary. Other choices need the local SQL branch order.
+            labels = self._single_label_choices(node[1])
+            if not labels:
+                return True
+            matrix = getattr(self, "_condition_matrix", None) or {}
+            # Navigation across assignments needs the existing deferred
+            # validation path unless all predicates are already row-local.
+            if self._define_uses_navigation and not self._can_reuse_row_context_for_matching(matrix):
+                return False
+            seen = []
+            for label in labels:
+                mask = matrix.get(label)
+                if mask is None or any(np.dot(mask, prev) for prev in seen):
+                    return True
+                seen.append(mask)
+            return False
         if kind == "seq":
             return any(self._ast_needs_exact_search(item) for item in node[1])
         if kind in ("group", "var"):
@@ -5857,9 +5878,7 @@ class EnhancedMatcher:
     def _find_single_match_condition_backtracking(
         self, rows, start_idx, context, config=None,
     ) -> Optional[Dict[str, Any]]:
-        """Exact preference-ordered backtracking search for patterns whose
-        DEFINE conditions depend on tentative assignments (aggregates,
-        navigation, cross-variable references, or CLASSIFIER).  Explores
+        """Exact search for ordered choices or stateful DEFINE conditions. Explores
         alternation branches in declaration order and quantifiers greedily (or
         reluctantly), re-evaluating conditions with tentative assignments,
         exactly like the SQL:2016 matching model.
@@ -5904,6 +5923,7 @@ class EnhancedMatcher:
         context._define_aggregate_cache = None
         step_budget = self._condition_search_step_budget(row_count)
         condition_matrix = getattr(self, "_condition_matrix", None) or {}
+        row_local_only = self._can_reuse_row_context_for_matching(condition_matrix)
         condition_prefilters = (
             getattr(self, "_condition_prefilter_matrix", None) or {}
         )
@@ -6080,6 +6100,18 @@ class EnhancedMatcher:
                         tasks.append(("item", item))
                 elif node_kind == "alt":
                     branches = node[1]
+                    # Single labels consume the same row. If every predicate
+                    # is row-local, whichever label wins cannot change the
+                    # suffix. Avoid retrying equivalent paths on failure.
+                    if row_local_only and len(branches) > 1:
+                        labels = self._single_label_choices(branches)
+                        if labels:
+                            for label, branch in zip(labels, branches):
+                                if try_var(label, position) is not None:
+                                    branches = (branch,)
+                                    break
+                            else:
+                                branches = ()
                     if not branches:
                         failed = True
                     else:
@@ -6261,9 +6293,8 @@ class EnhancedMatcher:
                 if empty_first:
                     return self._record_timing_and_return("find_match", match_start_time, empty_first)
 
-        # Patterns whose DEFINE reads accumulated match state need exact
-        # preference-ordered exploration; the greedy walkers below cannot
-        # revisit label choices when a later condition fails.
+        # Ordered search respects branch and quantifier preferences and
+        # can revisit label choices when a later condition fails.
         if self._should_use_condition_backtracking():
             match = self._find_single_match_condition_backtracking(rows, start_idx, context, config)
             return self._record_timing_and_return("find_match", match_start_time, match)
@@ -7672,6 +7703,8 @@ class EnhancedMatcher:
             logger.info(f"� Very large dataset ({len(rows)} rows) - pre-warming condition evaluation")
             self._prewarm_condition_evaluation(rows[:1000])  # Sample first 1000 rows
         
+        # The same pattern can have overlapping labels in one partition only.
+        self._condition_backtracking_gate = None
         self._condition_matrix = condition_matrix
         self._runtime_transition_index = None
         self._runtime_transition_index_matrix_id = None

@@ -67,6 +67,39 @@ class TestRowPatternMatching:
             {"start_id": 1, "n": lengths[0]}, {"start_id": 4, "n": lengths[1]}
         ]
 
+    @pytest.mark.parametrize("pattern, labels", [
+        ("(B | A)+", "BBBB"),
+        ("(B | A) (A | B)", "BABA"),
+        ("A | A B", "AAAA"),
+        ("A B*?", "AAAA"),
+    ])
+    def test_choice_order_when_labels_overlap(self, pattern, labels):
+        df = pd.DataFrame({"id": [1, 2, 3, 4]})
+        result = match_recognize(f"""
+            SELECT * FROM data MATCH_RECOGNIZE (
+                ORDER BY id
+                MEASURES CLASSIFIER() AS label
+                ALL ROWS PER MATCH
+                PATTERN ({pattern})
+                DEFINE A AS id > 0, B AS id > 0
+            )
+        """, df)
+        assert result["label"].tolist() == list(labels)
+
+    def test_overlapping_labels_with_missing_suffix(self):
+        # A and B accept the same rows. Neither choice can make C succeed.
+        df = pd.DataFrame({"id": range(1, 41)})
+        result = match_recognize("""
+            SELECT * FROM data MATCH_RECOGNIZE (
+                ORDER BY id
+                MEASURES COUNT(*) AS n
+                ONE ROW PER MATCH
+                PATTERN ((B | A)+ C)
+                DEFINE A AS id > 0, B AS id > 0, C AS id < 0
+            )
+        """, df)
+        assert result.empty
+
     def test_simple_query(self):
         """Test a simple match_recognize query with various features."""
         df = self.simple_data

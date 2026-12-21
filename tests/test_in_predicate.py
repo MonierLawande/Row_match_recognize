@@ -33,6 +33,9 @@ class TestInPredicate:
         ("x NOT IN (1, 2)", [3]),
         ("x NOT IN (1, NULL) OR x = 2", [2]),
         ("x NOT IN (1, NULL) OR x IS NULL", [4]),
+        ("NOT (x IN (1, NULL) AND x = 3)", [1, 2]),
+        ("NOT (x IN (1, NULL) OR x = 3)", []),
+        ("x NOT IN (NULL)", []),
     ])
     def test_membership_with_nulls(self, monkeypatch, scalar, condition, expected):
         if scalar:
@@ -49,6 +52,35 @@ class TestInPredicate:
             )
         """, df)
         assert result.to_dict("records") == [{"row_id": i} for i in expected]
+
+    def test_membership_in_measures_preserves_unknown(self):
+        df = pd.DataFrame({"id": [1, 2, 3], "x": [1, 2, None]})
+        result = match_recognize("""
+            SELECT * FROM data MATCH_RECOGNIZE (
+                ORDER BY id
+                MEASURES x IN (1, NULL) AS present, x NOT IN (1, NULL) AS absent
+                ALL ROWS PER MATCH
+                PATTERN (A+)
+                DEFINE A AS id > 0
+            )
+        """, df)
+        assert result["present"].tolist() == [True, None, None]
+        assert result["absent"].tolist() == [False, None, None]
+
+    def test_membership_in_aggregate_filters(self):
+        df = pd.DataFrame({"id": [1, 2, 3, 4], "x": [1, 2, 3, None]})
+        result = match_recognize("""
+            SELECT * FROM data MATCH_RECOGNIZE (
+                ORDER BY id
+                MEASURES COUNT(*) FILTER (WHERE A.x NOT IN (1, NULL)) AS n,
+                         COUNT(*) FILTER (WHERE NOT (A.x IN (1, NULL))) AS negated,
+                         COUNT(*) FILTER (WHERE A.x NOT IN (1, 2)) AS other
+                ONE ROW PER MATCH
+                PATTERN (A+)
+                DEFINE A AS id > 0
+            )
+        """, df)
+        assert result.to_dict("records") == [{"n": 0, "negated": 0, "other": 1}]
 
     def test_in_predicate_with_strings(self):
         """Test IN predicate with string literals."""
