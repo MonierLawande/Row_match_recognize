@@ -149,25 +149,23 @@ Implementations discussed in this paper include Oracle~21c~\cite{oracle2022,book
 Trino~473~\cite{trino2022,trino2021row},
 Snowflake~\cite{snowflake2025match_recognize}, and Apache
 Flink~\cite{flink}. These systems support different processing environments and
-sets of features, as reviewed in Section~2.
+sets of features, as reviewed in Section~\ref{sec:background}.
 
 Pandas is widely used for data analysis in Python~\cite{McKinney2010}.
 The Pandas API used in this work does not provide a native
 \texttt{MATCH\_RECOGNIZE} operator~\cite{pandas233api}.
-Users can combine operations such as \texttt{groupby}, \texttt{shift}, and
-conditional filters to detect simple patterns. More complex patterns require code
-that handles row positions, repetitions, earlier matched rows, and where the
-next search starts. For example, finding three consecutive purchases with
-decreasing prices in each customer's history requires both price comparisons
-and control of overlapping matches. Extending this code to longer or optional
-sequences can be difficult.
+Simple patterns can be detected by combining standard DataFrame operations,
+but more complex patterns require custom matching code. For example, finding
+three consecutive purchases with decreasing prices in each customer's history
+requires both price comparisons and control of overlapping matches, and
+extending this code to longer or optional sequences can be difficult.
 
 The available SQL implementations are useful when data is already stored in a
 database or when distributed or stream processing is needed. A Pandas user,
 however, may already have the data in a notebook or script. DuckDB reduces
-setup because it runs in the same process, but the cited row-pattern approach
-translates the query and executes it inside
-DuckDB~\cite{lambrecht2025democratize}. The gap addressed here is direct,
+setup because it runs in the same process, but it has no native
+\texttt{MATCH\_RECOGNIZE}; a published approach translates the query into
+standard SQL before execution~\cite{lambrecht2025democratize}. The gap addressed here is direct,
 declarative row pattern recognition within Pandas DataFrame processing,
 without requiring the user to write a procedural matching loop or move the
 data to a separate query service.
@@ -180,9 +178,7 @@ Pandas analysis. The procedural and SQL versions of the consecutive-price
 example are given in Appendix~\ref{Step-by-Step}.
 
 An earlier implementation of SQL row pattern recognition for Pandas was
-introduced in~\cite{lawande2026rpr}. The present study examines an extended
-framework, including its execution architecture, optimization techniques,
-correctness, performance, memory use, and scalability.
+introduced in~\cite{lawande2026rpr}.
 
 The main contributions of this paper are as follows:
 \begin{itemize}[beginpenalty=10000]
@@ -210,10 +206,11 @@ The main contributions of this paper are as follows:
 \end{itemize}
 
 \section{Background and Related Work}
+\label{sec:background}
 
-This section describes how Pandas handles ordered data and row patterns. It
-then reviews existing \texttt{MATCH\_RECOGNIZE} implementations and approaches
-to optimizing them.
+This section describes how Pandas handles ordered data and row patterns,
+summarizes the SQL \texttt{MATCH\_RECOGNIZE} clause, and reviews existing
+implementations and approaches to optimizing them.
 
 \subsection{Row Pattern Recognition in Pandas}
 
@@ -224,34 +221,31 @@ of this work.
 
 Ordered data is handled by sorting a DataFrame with \texttt{sort\_values} and
 splitting it into independent groups with \texttt{groupby}, so that each
-customer, sensor, or account is processed in time order. Within each group,
+customer, sensor, or account is processed in time order~\cite{pandas233api}. Within each group,
 pattern detection uses several operations: \texttt{shift} aligns
 a row with its neighbors, \texttt{diff} measures the change between consecutive
 rows, \texttt{rolling} computes windowed statistics, and conditional filters
-combine these results to select the matching rows. These methods support filtering, grouping, and basic
+combine these results to select the matching rows. These methods support grouping and basic
 time-series analysis, but Pandas has no native row-pattern operator. Users must
 write the matching logic themselves or send the data to another engine. Custom
 code becomes harder to manage when patterns grow, require overlap control, or
 refer to rows already assigned to the current match.
 
+SQL engines can also run inside the Python process. DuckDB, an embeddable
+analytical database~\cite{raasveldt2019duckdb}, can query a Pandas DataFrame
+directly as if it were a table, without a separate import
+step~\cite{duckdb_sql_on_pandas}. Like most SQL systems, however, it does not
+implement \texttt{MATCH\_RECOGNIZE} natively~\cite{lambrecht2025democratize}.
+
 A declarative pattern interface inside Pandas would let the analyst describe
 the pattern while keeping the data in memory. In-process execution also avoids a
 separate database deployment and client transfer for data already held in a
-DataFrame. Its performance relative to a database still depends on the workload
-and storage configuration.
+DataFrame. Whether it is also faster than a database depends on the workload and on
+how each system stores the data, so Section~\ref{sec:empirical} compares the
+systems on execution time, throughput, and memory use under the same resource
+limits.
 
-\subsection{Existing MATCH\_RECOGNIZE Implementations}
-
-Several SQL engines implement \texttt{MATCH\_RECOGNIZE} natively. Systems
-without native support can translate row-pattern queries into SQL that uses
-window functions and recursive common table
-expressions~\cite{findling2025bringing,lambrecht2025democratize}. The resulting
-SQL can be long, and its performance depends on the query and execution plan.
-This subsection summarizes the operator and its
-main clauses, reviews the implementations and optimization approaches, and
-compares their scope.
-
-\paragraph{SQL MATCH\_RECOGNIZE}
+\subsection{The SQL MATCH\_RECOGNIZE Clause}
 The SQL standard distinguishes three optional row-pattern features: R010 (row
 pattern recognition in the \texttt{FROM} clause), R020 (row patterns in
 \texttt{WINDOW} specifications), and R030 (full aggregate support); this work
@@ -274,9 +268,9 @@ MATCH_RECOGNIZE
 \end{lstlisting}
 
 The \texttt{PARTITION BY} clause divides the rows into independent groups, and
-\texttt{ORDER BY} sets their order within each group. Patterns use syntax
-similar to regular expressions, such as \texttt{A B+ C?}. The main operations
-are concatenation, alternation, and repetition, with quantifiers such as
+\texttt{ORDER BY} sets their order within each group. The \texttt{PATTERN}
+clause describes a sequence of pattern variables, such as \texttt{A B+ C?}. Its
+main operations are concatenation, alternation, and repetition, with quantifiers such as
 \texttt{*}, \texttt{+}, \texttt{?}, and \texttt{\{i,j\}}.
 
 The \texttt{DEFINE} clause gives each pattern variable a Boolean condition.
@@ -293,9 +287,20 @@ Other pattern constructs include anchors (\texttt{\^{}}, \texttt{\$}),
 exclusion blocks (\texttt{\{-~\ldots~-\}}), and \texttt{PERMUTE}. A variable
 used in \texttt{PATTERN} without a \texttt{DEFINE} condition has an implicit
 true condition. The \texttt{AFTER MATCH SKIP} clause sets where the next search
-starts and therefore controls whether matches can overlap. Pattern preferences
-determine which match is selected when several matches are possible in the
-supported subset.
+starts and therefore controls whether matches can overlap. When several
+matches are possible, pattern preferences, such as greedy or reluctant
+quantifiers and the left-to-right order of alternatives, determine which one is
+selected.
+
+\subsection{Existing MATCH\_RECOGNIZE Implementations}
+
+Oracle, Trino, Snowflake, and Apache Flink implement \texttt{MATCH\_RECOGNIZE}
+natively, and support continues to grow: BigQuery documents the clause as part
+of its \texttt{FROM} clause~\cite{bigquery2025matchrecognize}, and Databricks
+introduced it in beta in June~2026~\cite{databricks2026matchrecognize}. Many
+systems still lack it, including PostgreSQL~\cite{postgresql18unsupported}.
+This subsection reviews these implementations, translation into
+standard SQL, and optimization approaches, and then compares their scope.
 
 \paragraph{Oracle}
 Oracle introduced SQL row-pattern recognition in Database~12c, and Oracle~21c
@@ -308,10 +313,9 @@ and \texttt{MIN}. Oracle uses a proprietary license and requires a separate
 database deployment.
 
 \paragraph{Trino}
-Trino is an open-source distributed query engine designed for parallel,
-federated query execution across large data sources~\cite{trino2022,trino2021row}.
-It supports \texttt{MATCH\_RECOGNIZE} with a syntax close to the SQL:2016
-standard. It documents row pattern recognition both in the \texttt{FROM} clause
+Trino, an open-source distributed SQL query engine, supports
+\texttt{MATCH\_RECOGNIZE} with a syntax close to the SQL:2016
+standard~\cite{trino2022,trino2021row}. It documents row pattern recognition both in the \texttt{FROM} clause
 and in window structures~\cite{TrinoDocumentation}. It uses a query server or cluster that must be deployed
 and managed separately from the Python process.
 
@@ -321,8 +325,7 @@ Snowflake is a managed cloud data platform that supports
 \texttt{MEASURES} expressions~\cite{snowflake2025match_recognize}. Its engine
 uses backtracking, so some pattern and data combinations can take a long time to
 execute, and Snowflake therefore recommends selective conditions and bounded
-quantifiers. Some row-pattern functions are restricted to particular clauses,
-and execution costs depend on the warehouse size.
+quantifiers. Some row-pattern functions are restricted to particular clauses.
 
 \paragraph{Apache Flink}
 Apache Flink is designed for stream processing and event-pattern detection in
@@ -334,30 +337,43 @@ exclusions, \texttt{ALL ROWS PER MATCH}, and \texttt{SUBSET} among the
 unsupported features. It requires a separate processing runtime, which differs
 from working directly with a DataFrame in a Python script.
 
-\paragraph{DuckDB}
-Research on DuckDB, an in-process analytical database, translates row-pattern
-queries into recursive common table expressions (CTEs) that the database can
-execute~\cite{lambrecht2025democratize,findling2025bringing}. This approach
-expresses pattern variables, ordering, skip behavior, and measures without
-adding a native operator, but it still requires translation and execution
-through a second engine.
-The DuckDB roadmap still lists native \texttt{MATCH\_RECOGNIZE} as planned
-work in October~2026~\cite{duckdb2026roadmap}.
+\paragraph{DuckDB and query translation}
+DuckDB does not implement \texttt{MATCH\_RECOGNIZE} natively; as of
+October~2026, its roadmap lists the clause as planned
+work~\cite{duckdb2026roadmap}. Lambrecht et al.~\cite{lambrecht2025democratize}
+instead translate a \texttt{MATCH\_RECOGNIZE} query into a pipeline of
+recursive common table expressions (CTEs) and window functions, so any SQL
+system that supports these constructs can evaluate it without changes to the
+database. They demonstrate the transpiler on DuckDB, and in an initial test on
+one example the translated query on DuckDB ran faster than the original query
+on Trino. Findling~\cite{findling2025bringing} implements the translation rules
+as a Python transpiler and checks the generated queries in DuckDB. Some
+features, such as empty matches, are not translated, and others, such as
+\texttt{FINAL} semantics and \texttt{MATCH\_NUMBER()}, were still under
+development~\cite{lambrecht2025democratize}. The approach needs no native
+operator, but every query must still be translated and then executed by a
+second engine.
 
 \paragraph{Existing optimization approaches}
 Work on row-pattern optimization aims to reduce unnecessary work before or
-during the automaton scan without changing the query result. Zhu et
-al.~\cite{10.14778/3579075.3579090} find pattern variables whose conditions can
-be checked independently, use relational joins to remove rows that cannot take
-part in a match, and then run the automaton matcher on the smaller input, with
-cost estimates guiding the choice. Our engine compiles conditions and match
-plans for in-memory arrays. It uses the general execution path when an
-optimization does not apply.
+during the automaton scan without changing the query result. In complex event
+processing, Agrawal et al.~\cite{agrawal2008sase} define an automaton-based
+evaluation model for pattern queries over event streams and improve runtime by
+sharing storage and processing among partial matches. For relational row
+patterns, Zhu et al.~\cite{10.14778/3579075.3579090} find pattern variables
+whose conditions can be checked independently, use relational joins to remove
+rows that cannot take part in a match, and then run the automaton matcher on
+the smaller input, with cost estimates guiding the choice. These approaches
+target stream and relational engines. Our engine instead works on in-memory
+DataFrame columns in one process: in the spirit of vectorized query
+execution~\cite{boncz2005monetdb}, it evaluates conditions on the current row
+over whole columns at once, and it compiles match and measure plans directly
+over these arrays.
 
 \paragraph{Comparison}
 Table~\ref{tab:engine_comparison} summarizes the documented scope and
-deployment of these systems. It follows the comparison in the thesis, with
-the cited documentation checked on 22 October 2026. Oracle~21c, Trino~473,
+deployment of the systems reviewed above, based on the cited documentation as
+checked on 22 October 2026. Oracle~21c, Trino~473,
 and Flink~1.20 refer to specific documented versions. The table compares scope
 and deployment; the systems do not all provide the same SQL semantics.
 
@@ -387,7 +403,7 @@ Translation into recursive SQL; native row-pattern support is listed as
 planned work. & In-process database with an external query translator. \\
 \midrule
 Proposed engine & Evaluated R010-style subset; supported clauses,
-constructs, and limits are listed in Section~5.3. & Direct execution on
+constructs, and limits are listed in Section~\ref{sec:correctness}. & Direct execution on
 Pandas DataFrames in the Python process. \\
 \bottomrule
 \end{tabularx}
@@ -401,9 +417,10 @@ DataFrame output in the same workflow. Distributed execution, storage
 management, and general SQL planning remain outside its scope.
 
 An earlier study introduced the SQL-in-Pandas approach, automata-based
-matching, and initial tests~\cite{lawande2026rpr}. The present study examines
-an extended framework and evaluates its supported SQL features, execution
-optimizations, correctness, performance, memory use, and scalability.
+matching, and initial tests~\cite{lawande2026rpr}. This paper extends the
+supported SQL features, adds the execution optimizations described in
+Section~\ref{sec:implementation}, and evaluates correctness, performance,
+memory use, and scalability against Oracle and Trino.
 
 
 \FloatBarrier
@@ -502,7 +519,8 @@ pattern can then be used across the query's partitions.
 
 The executor first divides the DataFrame by the \texttt{PARTITION BY} keys and
 orders each partition by the \texttt{ORDER BY} keys. Matching searches these
-ordered rows for sequences allowed by the pattern. The \texttt{DEFINE}
+ordered rows for sequences allowed by the pattern and, when several matches are
+possible, follows the pattern's preferences within the supported subset. The \texttt{DEFINE}
 predicates determine whether a candidate row can be assigned to a pattern
 variable, using the current row and, where required, the earlier assignments in
 the match. The skip policy determines where the next search begins after a
@@ -512,10 +530,11 @@ Completed matches pass to measure evaluation. Navigation functions and
 supported aggregates use the partition and match context, with the requested
 \texttt{RUNNING} or \texttt{FINAL} semantics. The rows-per-match mode determines
 which rows are returned. Result construction then combines the selected rows,
-partition keys, and measures into an output DataFrame. Section~4 explains the
+partition keys, and measures into an output DataFrame. Section~\ref{sec:implementation} explains the
 matching algorithms, execution paths, and optimizations used in these stages.
 
 \section{Implementation and Optimization}
+\label{sec:implementation}
 
 This section describes the implementation of the evaluated framework:
 SQL parsing, automata construction, matching, and execution optimizations.
@@ -822,7 +841,7 @@ when at least one case returns the same output as the reference systems.
 
 \texttt{Developer effort (code size)}: we count lines of detection logic in
 three worked examples. We exclude blank lines, comments, imports, setup, and
-printing. The thesis records 14 versus 23 lines for dip detection, 14 versus
+printing. The counts are 14 versus 23 lines for dip detection, 14 versus
 25 for rising-price detection, and 16 versus 31 for V-shaped recovery (SQL
 versus hand-written Pandas). This compares code size; it is not a user study
 of productivity.
@@ -1053,6 +1072,7 @@ single partition in order. Multi-partition performance is not measured, and
 the current executor processes partitions sequentially.
 
 \subsection{Correctness and Feature Coverage}
+\label{sec:correctness}
 
 \paragraph{Correctness validation}
 Correctness is checked in three ways. First, the dip example on
@@ -1062,7 +1082,7 @@ Oracle, the proposed engine, and hand-written Pandas functions. Second, the
 main benchmark returns identical normalized results in all 30 pattern--size
 combinations across the three systems (Table~\ref{tab:match_counts}). Every
 completed database result in the large-scale test also agrees with the engine.
-Third, the thesis reports 709 passing tests in its recorded regression snapshot, covering
+Third, the recorded regression snapshot contains 709 passing tests, covering
 pattern constructs, output modes, navigation, and aggregation
 behavior.
 These checks provide evidence for the tested semantics; they do not establish
@@ -1105,7 +1125,7 @@ Other query paths & Outside scope & Conditional and subquery ordering
   separate R020 window path are not evaluated. \\
 \bottomrule
 \end{tabularx}
-\caption{Feature coverage of the proposed engine, based on the thesis reference tests.}
+\caption{Feature coverage of the proposed engine, based on the reference tests.}
 \label{tab:paper_feature_coverage}
 \end{table}
 
@@ -1214,7 +1234,7 @@ lowest mean throughput in each system: 2.58 million rows/sec for the engine,
 \centering
 \includegraphics[width=\textwidth]{viz_query_memory.png}
 \caption{Mean incremental query peaks by pattern, size, and system.
-Memory values are MiB; the original thesis image labels the axes MB.}
+Memory values are in MiB; the axis labels read MB.}
 \label{fig:query-memory}
 \end{figure*}
 
@@ -1284,8 +1304,8 @@ limit is reached.
 \includegraphics[width=\textwidth]{viz_stress_volume.png}
 \caption{Volume scaling on Amazon Reviews: means over the same four pattern
 families completed by all three systems at every size. Execution time is shown
-on the left and absolute peak footprint on the right. Memory values are GiB;
-the original thesis image labels the axis GB.}
+on the left and absolute peak footprint on the right. Memory values are in GiB;
+the axis label reads GB.}
 \label{fig:stress-volume}
 \end{figure*}
 
@@ -1458,7 +1478,7 @@ protocols used for the reported results.
 \section*{Declaration of generative AI and AI-assisted technologies in the manuscript preparation process}
 During the preparation of this manuscript, ChatGPT (OpenAI, GPT-6) was used to improve
 the English and readability, help organize and draft text based on the
-existing thesis material, and assist with \LaTeX{} preparation and formatting.
+authors' existing written material, and assist with \LaTeX{} preparation and formatting.
 The authors are responsible for reviewing and editing the assisted content
 and for the accuracy and integrity of the final manuscript.
 
@@ -1487,8 +1507,8 @@ Systems ran one at a time, so they did not compete for the same CPU core
 or memory. The engine results use the implementation revision recorded on
 the separate title page.
 Trino and Oracle values were kept from earlier experiments that followed the
-same protocol. The thesis reports 709 passing cases for the recorded
-regression snapshot; this is the historical evaluation count.
+same protocol. The recorded regression snapshot contains 709 passing cases; this is the
+historical evaluation count.
 
 \paragraph{Benchmark protocols}
 The evaluation used four fixed protocols:
@@ -1519,8 +1539,8 @@ processes. The incremental peak subtracts a five-second pre-query baseline.
 For the proposed engine the absolute peak covers its process; for Trino and
 Oracle it covers the full database container. Timing includes query execution
 and result construction or retrieval, while data generation and loading are
-excluded. Memory values use MiB and GiB throughout; the thesis source plots
-retain their original MB/GB axis labels.
+excluded. Memory values use MiB and GiB throughout; the plots keep MB/GB axis
+labels.
 
 \paragraph{Measurement exclusions}
 No complete benchmark cell was omitted. The 1.5$\times$ IQR rule could remove
@@ -1566,7 +1586,7 @@ The tables below give the per-pattern and per-size values behind the
 results reported in Section~\ref{sec:empirical}. Each displayed time is an
 arithmetic mean of cell mean times, and each displayed throughput is an
 arithmetic mean of cell throughputs; it is not recomputed from the displayed
-mean time. Comparison ratios retain the thesis summaries and were computed
+mean time. Comparison ratios were computed
 before display rounding, so they may differ slightly from ratios of the printed
 times.
 
