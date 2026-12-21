@@ -105,7 +105,7 @@
   AST, abstract syntax tree; DFA, deterministic finite automaton;
   EE, Enterprise Edition;
   IQR, interquartile range; LRU, least recently used;
-  MR, \texttt{MATCH\_RECOGNIZE}; NFA, nondeterministic finite automaton.}
+  NFA, nondeterministic finite automaton; SD, standard deviation.}
 
 \begin{abstract}
 SQL:2016 introduced \texttt{MATCH\_RECOGNIZE} to find user-defined patterns
@@ -120,7 +120,7 @@ Trino~473 and Oracle~21c Enterprise Edition on five pattern families and six siz
 Amazon UK Products dataset, up to 2,222,742 rows. All 30 pattern--size combinations return
 identical normalized results across the three systems. Mean execution time
 per combination is 0.17 seconds for the proposed engine, 1.04 for Oracle, and
-1.98 for Trino. A separate Amazon Reviews 2023 study runs the same five pattern
+1.98 for Trino. A separate Amazon Reviews 2023 study runs five corresponding pattern
 families on seven sizes, up to 227,899,533 rows, and the engine completes all
 35 pattern--size combinations. These findings show that declarative
 row pattern recognition can run directly on Pandas DataFrames and return the
@@ -142,7 +142,7 @@ transactions~\cite{10.5120/ijca2022922446} and unusual behavior in security
 applications~\cite{zemke2007pattern}. Patterns use syntax similar to regular expressions,
 but they match rows rather than individual characters.
 
-The \texttt{MATCH\_RECOGNIZE} (MR) clause was introduced in
+The \texttt{MATCH\_RECOGNIZE} clause was introduced in
 SQL:2016~\cite{iso9075_2_2016,ISO2021}. It lets users describe a row pattern, the
 conditions that define its variables, and the values to return from each match.
 Implementations discussed in this paper include Oracle~21c~\cite{oracle2022,book},
@@ -178,12 +178,12 @@ Pandas analysis. The procedural and SQL versions of the consecutive-price
 example are given in Appendix~\ref{Step-by-Step}.
 
 An earlier implementation of SQL row pattern recognition for Pandas was
-introduced in~\cite{lawande2026rpr}.
+introduced in~\cite{anon2026rpr}.
 
 The main contributions of this paper are as follows:
 \begin{itemize}[beginpenalty=10000]
-  \item \textbf{Extended implementation.} We develop the earlier
-    SQL-in-Pandas implementation into a fuller framework for an evaluated
+  \item \textbf{Extended implementation.} This work builds on the earlier
+    SQL-in-Pandas implementation to provide a fuller framework for an evaluated
     R010-style subset of SQL:2016 \texttt{MATCH\_RECOGNIZE}. It covers
     pattern constructs, navigation, aggregates, output modes, and skip
     policies, with explicit validation and execution limits.
@@ -263,7 +263,7 @@ MATCH_RECOGNIZE
   [ AFTER MATCH <skip to option> ]
   PATTERN ( pattern_expression )
   [ SUBSET <combine multiple variables into one> ]
-  [ DEFINE <rules for pattern variables> ]
+  DEFINE <rules for pattern variables>
 );
 \end{lstlisting}
 
@@ -417,7 +417,7 @@ DataFrame output in the same workflow. Distributed execution, storage
 management, and general SQL planning remain outside its scope.
 
 An earlier study introduced the SQL-in-Pandas approach, automata-based
-matching, and initial tests~\cite{lawande2026rpr}. This paper extends the
+matching, and initial tests~\cite{anon2026rpr}. This paper extends the
 supported SQL features, adds the execution optimizations described in
 Section~\ref{sec:implementation}, and evaluates correctness, performance,
 memory use, and scalability against Oracle and Trino.
@@ -581,8 +581,9 @@ text. The restricted evaluator later parses the \texttt{DEFINE} predicates
 and \texttt{MEASURES} expressions.
 
 The main execution path supports one \texttt{MATCH\_RECOGNIZE} clause inside a top-level
-\texttt{SELECT}, with an optional outer \texttt{ORDER BY}. \texttt{DEFINE} is
-optional, ordering keys support per-key \texttt{ASC}/\texttt{DESC} direction and
+\texttt{SELECT}, with an optional outer \texttt{ORDER BY}. While SQL:2016
+requires \texttt{DEFINE}, the engine also accepts queries without it; ordering
+keys support per-key \texttt{ASC}/\texttt{DESC} direction and
 \texttt{NULLS FIRST}/\texttt{NULLS LAST}, and a key may also be an expression
 over the input columns. Conditional and subquery ordering keys, rewriting of
 \texttt{WITH} clauses, set operations, and general nested subqueries remain
@@ -787,8 +788,8 @@ Lazy rows and output projection & The partition path supports lazy access;
 selected source columns can be resolved safely. & Reduces row copies,
 retained Python objects, and output width. \\
 \addlinespace[3pt]
-Incremental aggregate evaluation & A supported running aggregate in a
-\texttt{DEFINE} predicate or compiled measure. & Updates prefix state instead
+Incremental aggregate evaluation & The supported running-\texttt{AVG}
+\texttt{DEFINE} predicate or a compiled running measure. & Updates prefix state instead
 of repeatedly aggregating the full prefix. \\
 \bottomrule
 \end{tabularx}
@@ -1248,7 +1249,7 @@ engine query memory increases from 6.9 MiB at 100K rows to 163.1 MiB at the
 full size. The compiled path prepares column masks and intermediate arrays
 over the input. Query memory stays between 56 and 90 bytes per input row in
 all 30 cells. The largest cell mean is 189.05 MiB for the engine, compared
-with 58.7 MiB for Oracle. Trino's incremental value is small because it
+with 58.71 MiB for Oracle (and 20.75 MiB for Trino). Trino's incremental value is small because it
 measures the increase above an existing heap. Trino's separate internal
 query-memory counter reports 1.3--41.5 MiB.
 
@@ -1265,7 +1266,7 @@ current row. We test two changes to these conditions. First, we shuffle each
 input using a fixed procedure while keeping the same logical ordering key.
 The engine must then sort the rows, with an $O(n\log n)$ cost. All 90 cells
 complete with the same match counts (Table~\ref{tab:ordering_by_size}). The
-mean slowdown is 1.43$\times$ for the engine, 1.04$\times$ for Oracle, and
+overall slowdown (ratio of average times) is 1.43$\times$ for the engine, 1.04$\times$ for Oracle, and
 1.11$\times$ for Trino. At 2,222,742 rows, mean engine time increases from
 0.43 to 0.63 seconds. With shuffled input, it remains 4.5$\times$ faster
 than Oracle and 8.8$\times$ faster than Trino at full size. The corresponding
@@ -1284,7 +1285,7 @@ faster than that earlier run, compared with 2.32 seconds for Oracle and
 8.67 for Trino. Across the six sizes, it is 1.2--1.8$\times$ faster than
 Oracle and 5.0--15.9$\times$ faster than Trino. All three return identical
 output, with 181,147 matches at full size (Table~\ref{tab:worstcase_coverage}).
-The database means in this test use only two measured runs per size.
+The database means in this test use one warm-up run and only two measured runs per size.
 
 This test covers one supported aggregate form. Prices in category A are at most
 \pounds10, and prices in category B exceed \pounds10, so every B row after a nonempty A
@@ -1351,8 +1352,8 @@ and all three systems return the same normalized results in each cell.
  & & \textbf{Time (s)} & \textbf{(rows/s)} & \textbf{Mem (MiB)} & \textbf{Mem (MiB)} \\
 \midrule
 Proposed engine & 30 & 0.17 & 6,110,392 & 189.05 & 524 \\
-Oracle 21c EE & 30 & 1.04 & 1,156,106 & 58.7 & 2,057 \\
-Trino 473 & 30 & 1.98 & 602,098 & 20.8 & 14,993 \\
+Oracle 21c EE & 30 & 1.04 & 1,156,106 & 58.71 & 2,057 \\
+Trino 473 & 30 & 1.98 & 602,098 & 20.75 & 14,993 \\
 \bottomrule
 \end{tabular}
 \caption{Overall benchmark statistics (Amazon UK Products). Memory maxima
@@ -1476,11 +1477,12 @@ anonymous review. Appendix~\ref{app:provenance} documents the measurement
 protocols used for the reported results.
 
 \section*{Declaration of generative AI and AI-assisted technologies in the manuscript preparation process}
-During the preparation of this manuscript, ChatGPT (OpenAI, GPT-6) was used to improve
-the English and readability, help organize and draft text based on the
-authors' existing written material, and assist with \LaTeX{} preparation and formatting.
-The authors are responsible for reviewing and editing the assisted content
-and for the accuracy and integrity of the final manuscript.
+During the preparation of this work, the authors used ChatGPT (OpenAI, GPT-6)
+in order to improve English and readability, help organize and draft text based
+on the authors' existing written material, and assist with \LaTeX{} preparation
+and formatting. After using this tool/service, the authors reviewed and edited
+the content as needed and take full responsibility for the content of the
+published article.
 
 %% The journal specifies numbered references with quoted article titles.
 \bibliographystyle{IEEEtran}
@@ -1528,7 +1530,7 @@ The evaluation used four fixed protocols:
   \item \textbf{State-dependent test.} One CPU core and a 32\,GB memory limit,
     with ordered input and \texttt{B AS category='B' AND price > AVG(A.price)}.
     The proposed engine used five warm-up runs and twenty measured runs per
-    size; the retained Trino and Oracle values contain two measured runs per
+    size; the retained Trino and Oracle values use one warm-up run and two measured runs per
     size, so their means are useful for comparison but provide less evidence
     about variation. All 18 cells completed.
 \end{itemize}
@@ -1726,7 +1728,7 @@ Average & 0.167 & 0.240 & 1.43$\times$ & 1.045 & 1.083 & 1.04$\times$ & 1.978 & 
 \bottomrule
 \end{tabular}
 \end{adjustbox}
-\caption{Execution Time (seconds) and Slowdown by Dataset Size for Ordered (``ord'') and Shuffled (``shuf'') Input}
+\caption{Execution Time (seconds) and Slowdown by Dataset Size for Ordered (``ord'') and Shuffled (``shuf'') Input. The \textit{Average} row reports the ratio of overall average times.}
 \label{tab:ordering_by_size}
 \end{table*}
 
@@ -1962,7 +1964,7 @@ completed; the two incomplete Trino cells reached the time limit
 \bottomrule
 \end{tabular}
 \end{adjustbox}
-\caption{Execution Time (seconds; mean\,$\pm$\,SD) on the Amazon Reviews Corpus; \textit{timeout} marks a query that exceeded the 600-second budget}
+\caption{Execution Time (seconds; mean\,$\pm$\,standard deviation [SD]) on the Amazon Reviews Corpus; \textit{timeout} marks a query that exceeded the 600-second budget}
 \label{tab:stress_volume}
 \end{table}
 

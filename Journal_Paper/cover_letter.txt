@@ -1,0 +1,34 @@
+December 21, 2026
+
+Editor-in-Chief
+Egyptian Informatics Journal
+Elsevier
+
+Dear Editor-in-Chief,
+
+We are pleased to submit our original research manuscript entitled "Bringing the SQL Row Pattern Recognition MATCH_RECOGNIZE Operator to Pandas DataFrames" for consideration as a Research Article in the Egyptian Informatics Journal.
+
+In this paper, we present an in-process SQL-in-Pandas engine that evaluates a tested subset of the SQL:2016 MATCH_RECOGNIZE operator directly on Pandas DataFrames without requiring data transfer to an external database service. The engine integrates ANTLR4-based SQL parsing, finite-automata compilation (NFA and guarded DFA) with explicit safety bounds, and targeted execution optimizations including vectorized row-local condition masks, incremental running-average evaluation, bounded caching, and output projection. We evaluate the engine against Trino 473 and Oracle 21c Enterprise Edition across 30 pattern-size combinations on the Amazon UK Products dataset (up to 2,222,742 rows), achieving identical normalized outputs across all three systems with mean execution times of 0.17 s (proposed engine), 1.04 s (Oracle), and 1.98 s (Trino). We further evaluate scalability across 35 combinations on the Amazon Reviews 2023 corpus (up to 227,899,533 rows), where the engine completes all 35 runs and highlights both runtime gains and memory trade-offs.
+
+Relation to Prior Publication:
+This manuscript is a substantial extension of our earlier conference paper: M. Lawande, M. El-helw, and A. Awad, "Row Pattern Recognition for Pandas: Bringing MATCH_RECOGNIZE to Python DataFrames," 2026 IEEE 23rd Mediterranean Electrotechnical Conference (MELECON), pp. 1-6, doi: 10.1109/MELECON64486.2026.11418885. The present journal paper substantially expands the supported SQL feature set, introduces the execution optimizations and explicit compilation/search bounds, and provides a full correctness, memory, sensitivity, complexity, and large-scale cross-system evaluation against Oracle 21c EE and Trino 473.
+
+Submission Declarations:
+- This manuscript is original work and is not currently under consideration for publication elsewhere.
+- All authors have reviewed and approved the final version of the manuscript and agree with its submission to the Egyptian Informatics Journal.
+- The authors declare that they have no known competing financial interests or personal relationships that could have appeared to influence this work. A separate Declaration of Interest form is enclosed.
+- This research did not receive any specific grant from funding agencies in the public, commercial, or not-for-profit sectors.
+- In accordance with the journal's double-anonymized peer-review policy, all author-identifying information, CRediT statements, and repository revision details are provided in a separate Title Page file.
+
+Thank you for your time and consideration. We look forward to the opportunity to have our work reviewed by the Egyptian Informatics Journal.
+
+Sincerely,
+
+Monier Lawande (Corresponding Author)
+Center for Informatics Science (CIS), School of Information Technology and Computer Science (ITCS)
+Nile University, Juhayna Square, 26th of July Corridor, El Sheikh Zayed, Giza, Egypt
+Email: m.ashraf2288@nu.edu.eg
+
+On behalf of co-authors:
+Mohamed El-helw (Nile University) - melhelw@nu.edu.eg
+Ahmed Awad (British University in Dubai; Cairo University) - ahmed.awad@buid.ac.ae

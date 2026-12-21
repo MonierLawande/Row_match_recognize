@@ -1,0 +1,5 @@
+- Brings an evaluated SQL:2016 MATCH_RECOGNIZE subset directly to Pandas DataFrames.
+- Runs in-process using ANTLR4 parsing, finite automata, and vectorized row masks.
+- Matches Oracle 21c and Trino 473 outputs across all 30 benchmark combinations.
+- Averages 0.17 s per query versus 1.04 s for Oracle and 1.98 s for Trino.
+- Completes all 35 scalability runs on Amazon Reviews up to 227.9 million rows.
