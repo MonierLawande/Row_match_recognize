@@ -64,7 +64,7 @@ EpsilonMap = Dict[StateIndex, List[StateIndex]]
 
 # A condition function: given a row and current match context, return True if the row qualifies.
 ConditionFn = ConditionFunction
-NFA_COMPILER_SCHEMA_VERSION = 2
+NFA_COMPILER_SCHEMA_VERSION = 3
 
 
 class NFAConstructionError(ValueError):
@@ -2254,6 +2254,7 @@ class NFABuilder:
                 'type': token.type.name,
                 'value': token.value,
                 'quantifier': token.quantifier,
+                'greedy': token.greedy,
                 'metadata_keys': list(token.metadata.keys()) if token.metadata else []
             }
             token_repr.append(str(token_data))

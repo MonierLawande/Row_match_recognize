@@ -63,6 +63,7 @@ import math
 import numpy as np
 
 from src.matcher.dfa import DFA, FAIL_STATE
+from src.matcher.evaluation_utils import membership_values, sql_membership
 from src.matcher.row_context import RowContext
 from src.matcher.measure_evaluator import MeasureEvaluator
 from src.matcher.pattern_tokenizer import PatternTokenType
@@ -1508,7 +1509,6 @@ class EnhancedMatcher:
         # Check for reluctant quantifiers
         if re.search(r'\*\?', pattern):
             self.has_reluctant_star = True
-            self.has_empty_alternation = True  # Treat *? like empty alternation
             logger.debug(f"Pattern contains reluctant star (*?) quantifier: {pattern}")
         
         if re.search(r'\+\?', pattern):
@@ -1526,11 +1526,9 @@ class EnhancedMatcher:
                 logger.debug(f"Pattern contains reluctant bounded quantifier: {pattern}")
             else:
                 self.has_reluctant_star = True
-                self.has_empty_alternation = True
                 logger.debug(f"Pattern contains reluctant zero-min bounded quantifier: {pattern}")
         if re.search(r'\?\s*\?', pattern):
             self.has_reluctant_star = True
-            self.has_empty_alternation = True
             logger.debug(f"Pattern contains reluctant optional (??) quantifier: {pattern}")
 
         # Alternations whose preferred branch reduces to the empty pattern
@@ -1548,12 +1546,16 @@ class EnhancedMatcher:
         for quantifier in reluctant_quantifiers.values():
             if quantifier == '*':
                 self.has_reluctant_star = True
-                self.has_empty_alternation = True
                 logger.debug("Pattern contains reluctant star from DFA metadata")
             elif quantifier == '+':
                 self.has_reluctant_plus = True
                 logger.debug("Pattern contains reluctant plus from DFA metadata")
         
+        # Only the quantified term can be skipped. A mandatory prefix or
+        # suffix still has to match, as in A B*? and A*? B.
+        if self.has_reluctant_star and self._pattern_can_match_empty(pattern):
+            self.has_empty_alternation = True
+
         # Check for general quantifiers
         if re.search(r'[*+?]|\{[0-9,]+\}', pattern):
             self.has_quantifiers = True
@@ -2737,6 +2739,8 @@ class EnhancedMatcher:
             # only non-empty transitions and must not suppress empty matches.
             return False
         if self.has_reluctant_plus or self.has_reluctant_star:
+            return False
+        if self._should_use_condition_backtracking():
             return False
         if self.subsets:
             return False
@@ -4979,8 +4983,7 @@ class EnhancedMatcher:
         return ast_root
 
     def _should_use_condition_backtracking(self) -> bool:
-        """Route patterns whose DEFINE reads accumulated match state and whose
-        structure has choice points to the exact backtracking searcher."""
+        """Use ordered search for stateful predicates and preference-sensitive choices."""
         cached = getattr(self, "_condition_backtracking_gate", None)
         if cached is not None:
             return cached
@@ -5007,22 +5010,24 @@ class EnhancedMatcher:
         return result
 
     def _ast_needs_exact_search(self, node) -> bool:
-        """True for structures the greedy walk cannot decide correctly: a
-        quantified group containing an alternation with a multi-item branch
-        (committing to one branch may require revisiting earlier rows)."""
+        """A longest accepting DFA prefix can violate SQL choice order."""
         kind = node[0]
         if kind == "alt":
+            # A choice between single labels consumes exactly one row.
+            # Other alternatives must be tried in order, including the
+            # remaining suffix, before accepting a longer alternative.
+            if len(node[1]) > 1:
+                for _, items in node[1]:
+                    if (len(items) != 1 or items[0][0] != "var"
+                            or items[0][2:4] != (1, 1)):
+                        return True
             return any(self._ast_needs_exact_search(branch) for branch in node[1])
         if kind == "seq":
             return any(self._ast_needs_exact_search(item) for item in node[1])
-        if kind == "group":
-            _tag, inner, min_rep, max_rep, _greedy = node
-            repeats = max_rep is None or max_rep > 1
-            if repeats and inner[0] == "alt" and len(inner[1]) > 1:
-                for branch in inner[1]:
-                    if branch[0] == "seq" and len(branch[1]) > 1:
-                        return True
-            return self._ast_needs_exact_search(inner)
+        if kind in ("group", "var"):
+            if not node[4]:  # Reluctant repetition tries the shortest valid suffix first.
+                return True
+            return kind == "group" and self._ast_needs_exact_search(node[1])
         return False
 
     @staticmethod
@@ -6954,38 +6959,8 @@ class EnhancedMatcher:
                             logger.debug(f"  Reluctant plus minimal match: {start_idx}-{current_idx-1}, vars: {list(var_assignments.keys())}")
                         break  # Take the minimal match
                 
-                # PRODUCTION FIX: For reluctant star quantifiers, prefer empty matches when possible
-                if self.has_reluctant_star:
-                    # For B*?, we should prefer empty matches at each position rather than building longer matches
-                    # If we're at the starting position and in an accepting state, prefer empty match
-                    if current_idx - 1 == start_idx:
-                        # This is a single-row match, but for *? we prefer empty matches
-                        if debug_enabled:
-                            logger.debug(f"Reluctant star pattern detected - preferring empty match over single-row match at position {start_idx}")
-                        # Don't create a match here, let it fall through to create an empty match instead
-                        next_state = None  # Force exit from main loop to create empty match
-                        break
-                    else:
-                        # This is a multi-row match, but for *? we should have stopped earlier
-                        # Take the minimal match (early termination)
-                        if debug_enabled:
-                            logger.debug(f"Reluctant star pattern detected - using early termination at first valid match")
-                        longest_match = {
-                            "start": start_idx,
-                            "end": current_idx - 1,
-                            "variables": {k: v[:] for k, v in var_assignments.items()},
-                            "state": state,
-                            "is_empty": False,
-                            "excluded_vars": self.excluded_vars.copy() if hasattr(self, 'excluded_vars') else set(),
-                            "excluded_rows": excluded_rows.copy(),
-                            "has_empty_alternation": self.has_empty_alternation
-                        }
-                        if debug_enabled:
-                            logger.debug(f"  Reluctant star match (early termination): {start_idx}-{current_idx-1}, vars: {list(var_assignments.keys())}")
-                        break  # Early termination for reluctant star
-                
-                # For greedy quantifiers, we should continue trying to match as long as possible
-                # Only update longest_match but don't break - continue to find longer matches
+                # An empty match, if valid and preferred, was handled at the
+                # start state. Keep the first accepting row even for *?.
                 longest_match = {
                     "start": start_idx,
                     "end": current_idx - 1,
@@ -6999,6 +6974,9 @@ class EnhancedMatcher:
                 if debug_enabled:
                     logger.debug(f"  Updated longest match: {start_idx}-{current_idx-1}, vars: {list(var_assignments.keys())}")
                 
+                if self.has_reluctant_star:
+                    break
+
                 # If we have both anchors and have reached the end of the partition, we can stop
                 if has_both_anchors and current_idx == len(rows):
                     if debug_enabled:
@@ -7905,11 +7883,6 @@ class EnhancedMatcher:
         import pandas as pd
 
         column_map = {str(col).lower(): col for col in df.columns}
-        # Tracks whether the subtree being evaluated produced a shifted
-        # (PREV/NEXT) vector.  Shifted vectors carry NULLs at the partition
-        # boundary, and boolean NOT over a possibly-NULL comparison needs SQL
-        # three-valued logic that plain boolean arrays cannot express.
-        shift_state = {"used": False}
 
         def to_bool_array(value):
             if isinstance(value, np.ndarray):
@@ -8031,7 +8004,26 @@ class EnhancedMatcher:
 
             raise ValueError(f"Function {func_name} is not row-local vectorizable")
 
-        def eval_node(current):
+        def eval_node(current, negate=False):
+            # DEFINE only accepts TRUE. Push NOT down to each comparison
+            # before discarding UNKNOWN, including inside AND / OR.
+            if isinstance(current, ast.UnaryOp) and isinstance(current.op, ast.Not):
+                return eval_node(current.operand, not negate)
+
+            if isinstance(current, ast.BoolOp):
+                combine = np.logical_and if isinstance(current.op, ast.And) != negate else np.logical_or
+                values = iter(current.values)
+                result = to_bool_array(eval_node(next(values), negate))
+                for child in values:
+                    result = combine(result, to_bool_array(eval_node(child, negate)))
+                return result
+
+            if negate and not isinstance(current, ast.Compare):
+                value = eval_node(current)
+                if value is None:
+                    return np.zeros(len(df), dtype=bool)
+                return np.asarray(pd.notna(value)) & ~to_bool_array(value)
+
             if isinstance(current, ast.Constant):
                 return current.value
 
@@ -8059,41 +8051,7 @@ class EnhancedMatcher:
                     raise ValueError(f"Unknown row-local column: {current.attr}")
                 return df[col]
 
-            if isinstance(current, ast.BoolOp):
-                values = [to_bool_array(eval_node(child)) for child in current.values]
-                if not values:
-                    raise ValueError("Empty boolean expression")
-                result = values[0]
-                for value in values[1:]:
-                    if isinstance(current.op, ast.And):
-                        result = np.logical_and(result, value)
-                    elif isinstance(current.op, ast.Or):
-                        result = np.logical_or(result, value)
-                    else:
-                        raise ValueError("Unsupported boolean operator")
-                return result
-
             if isinstance(current, ast.UnaryOp):
-                if isinstance(current.op, ast.Not):
-                    # NOT over a NULL comparison is UNKNOWN in SQL, but the
-                    # boolean arrays here collapse NULL comparisons to False,
-                    # which NOT would wrongly flip to True.  IS NULL / IS NOT
-                    # NULL (_is_null) is null-safe, so negating it is exact.
-                    operand_is_null_check = (
-                        isinstance(current.operand, ast.Call)
-                        and isinstance(current.operand.func, ast.Name)
-                        and current.operand.func.id == "_is_null"
-                    )
-                    outer_shift_used = shift_state["used"]
-                    shift_state["used"] = False
-                    operand = eval_node(current.operand)
-                    operand_used_shift = shift_state["used"]
-                    shift_state["used"] = outer_shift_used or operand_used_shift
-                    if operand_used_shift and not operand_is_null_check:
-                        raise ValueError(
-                            "NOT over PREV/NEXT needs three-valued logic; use the scalar evaluator"
-                        )
-                    return np.logical_not(to_bool_array(operand))
                 operand = eval_node(current.operand)
                 if isinstance(current.op, ast.USub):
                     return -operand
@@ -8154,7 +8112,6 @@ class EnhancedMatcher:
                     if not is_vector_like(value):
                         raise ValueError("PREV/NEXT argument must reference row-local columns")
                     series = value if hasattr(value, "shift") else pd.Series(value)
-                    shift_state["used"] = True
                     return series.shift(offset if current.func.id.upper() == "PREV" else -offset)
                 if isinstance(current.func, ast.Name) and current.func.id == "_is_null" and len(current.args) == 1:
                     value = eval_node(current.args[0])
@@ -8167,21 +8124,22 @@ class EnhancedMatcher:
                 raise ValueError("Function call is not row-local")
 
             if isinstance(current, ast.Compare):
-                fast = factorized_string_compare(current)
+                fast = factorized_string_compare(current, negate)
                 if fast is not None:
                     return fast
                 left = eval_node(current.left)
-                combined = np.ones(len(df), dtype=bool)
+                combined = None
+                combine = np.logical_or if negate else np.logical_and
                 for op, comparator in zip(current.ops, current.comparators):
                     right = eval_node(comparator)
-                    comparison = compare_values(left, op, right)
-                    combined = np.logical_and(combined, comparison)
+                    comparison = compare_values(left, op, right, negate)
+                    combined = comparison if combined is None else combine(combined, comparison)
                     left = right
                 return combined
 
             raise ValueError(f"Unsupported row-local AST node: {type(current).__name__}")
 
-        def factorized_string_compare(compare_node):
+        def factorized_string_compare(compare_node, negate):
             """Fast path for `column ==/!= 'literal'` over object columns.
 
             Factorizes the column once per matching pass and compares integer
@@ -8241,23 +8199,30 @@ class EnhancedMatcher:
             _, codes, positions = entry
 
             code = positions.get(lit, -2)  # -2: literal absent; never matches
-            if isinstance(op, ast.Eq):
+            if isinstance(op, ast.Eq) != negate:
                 return codes == code
             # NotEq: NULL != 'lit' is NULL (false); valid rows have code >= 0.
             return (codes >= 0) & (codes != code)
 
-        def compare_values(left, op, right):
+        def compare_values(left, op, right, negate):
             if isinstance(op, (ast.In, ast.NotIn)):
-                if not isinstance(right, (list, tuple, set)):
-                    raise ValueError("IN requires a literal list/tuple/set")
-                if hasattr(left, "isin"):
-                    result = left.isin(right)
-                    valid = left.notna()
-                    result = valid & result
-                else:
-                    result = left in right
-                array = to_bool_array(result)
-                return np.logical_not(array) if isinstance(op, ast.NotIn) else array
+                negate = isinstance(op, ast.NotIn) != negate
+                if is_vector_like(right):
+                    raise ValueError("IN requires a literal list")
+                items = membership_values(right)
+                if any(is_vector_like(item) for item in items):
+                    raise ValueError("IN with row-dependent candidates needs scalar evaluation")
+                if not is_vector_like(left):
+                    return to_bool_array(sql_membership(left, items, negate=negate) is True)
+                if not items:
+                    return to_bool_array(negate)
+                candidates = [item for item in items if not is_null_scalar(item)]
+                # With a NULL candidate, NOT IN is either FALSE or UNKNOWN.
+                if negate and len(candidates) != len(items):
+                    return np.zeros(len(df), dtype=bool)
+                series = left if hasattr(left, "isin") else pd.Series(left)
+                matches = series.isin(candidates)
+                return to_bool_array(series.notna() & (~matches if negate else matches))
 
             if isinstance(left, (list, tuple, set)) or isinstance(right, (list, tuple, set)):
                 raise ValueError("Only IN supports list/tuple comparison")
@@ -8287,6 +8252,8 @@ class EnhancedMatcher:
             else:
                 raise ValueError("Unsupported comparison operator")
 
+            if negate:
+                result = np.logical_not(result)
             if hasattr(result, "fillna"):
                 return (valid & result).fillna(False).to_numpy(dtype=bool)
             return np.full(len(df), bool(valid and result), dtype=bool)
@@ -13716,10 +13683,6 @@ class EnhancedMatcher:
         if not pattern_str:
             return True  # No pattern constraints
         
-        # Check if this is a pattern that only allows empty matches (like A* where A is always false)
-        if self.has_reluctant_star and not self._has_required_components(pattern_str):
-            return True
-
         # Structural check: can the pattern match zero rows as written?
         # Handles nested groups like (B ()*)* that the legacy regex-based
         # required-variable extraction cannot parse.
@@ -13758,84 +13721,25 @@ class EnhancedMatcher:
         if cached != "unset":
             return cached
 
-        text = re.sub(r"\s+", "", pattern_str or "")
-        if not text or "PERMUTE" in text.upper() or "{-" in text:
-            self._pattern_can_match_empty_cache = None
-            return None
+        # Reuse the matcher parser so whitespace between labels is kept.
+        # Removing it would turn the two terms in A B*? into a single AB*?.
+        def nullable(node):
+            kind = node[0]
+            if kind == "alt":
+                return any(nullable(branch) for branch in node[1])
+            if kind == "seq":
+                return all(nullable(item) for item in node[1])
+            if kind == "group":
+                return node[2] == 0 or nullable(node[1])
+            if kind == "var":
+                return node[2] == 0
+            return kind in ("empty", "anchor")
 
-        quant_re = re.compile(r"(\*\??|\+\??|\?\??|\{(\d*)(?:,\d*)?\}\??)")
-        var_re = re.compile(r'[A-Za-z_][A-Za-z0-9_$]*|"[^"]+"')
-
-        def parse_alternation(pos):
-            empty_ok, pos = parse_sequence(pos)
-            result = empty_ok
-            while pos < len(text) and text[pos] == "|":
-                branch_ok, pos = parse_sequence(pos + 1)
-                result = result or branch_ok
-            return result, pos
-
-        def parse_sequence(pos):
-            result = True
-            while pos < len(text) and text[pos] not in "|)":
-                item_ok, pos = parse_item(pos)
-                result = result and item_ok
-            return result, pos
-
-        def parse_item(pos):
-            ch = text[pos]
-            if ch == "(":
-                inner_ok, pos = parse_alternation(pos + 1)
-                if pos >= len(text) or text[pos] != ")":
-                    raise ValueError("unbalanced parentheses")
-                pos += 1
-                base_empty = inner_ok
-            elif ch in "^$":
-                pos += 1
-                base_empty = True  # anchors are zero-width assertions
-            else:
-                var_match = var_re.match(text, pos)
-                if not var_match:
-                    raise ValueError(f"unexpected character {ch!r}")
-                pos = var_match.end()
-                base_empty = False
-            quant_match = quant_re.match(text, pos)
-            if quant_match:
-                pos = quant_match.end()
-                token = quant_match.group(1)
-                if token.startswith("*") or token.startswith("?"):
-                    return True, pos
-                if token.startswith("+"):
-                    return base_empty, pos
-                min_text = quant_match.group(2)
-                min_rep = int(min_text) if min_text else 0
-                return (min_rep == 0 or base_empty), pos
-            return base_empty, pos
-
-        try:
-            result, end_pos = parse_alternation(0)
-            if end_pos != len(text):
-                raise ValueError("trailing input")
-        except ValueError:
-            result = None
+        root = self._parse_pattern_ast(pattern_str)
+        result = nullable(root) if root is not None else None
         self._pattern_can_match_empty_cache = result
         return result
-    
-    def _has_required_components(self, pattern: str) -> bool:
-        """Check if pattern has any required (non-optional) components."""
-        import re
-        
-        # Remove all optional quantifiers and check what's left
-        # Replace X*, X?, X*?, X+?, etc. with empty string
-        cleaned = re.sub(r'[A-Z]\*\??', '', pattern)
-        cleaned = re.sub(r'[A-Z]\?\??', '', cleaned)
-        cleaned = re.sub(r'[A-Z]\+\??', 'REQ', cleaned)  # + quantifiers still require at least one match
-        
-        # Remove whitespace and grouping
-        cleaned = re.sub(r'[\s\(\)]+', '', cleaned)
-        
-        # If anything remains (other than empty alternations), there are required components
-        return len(cleaned) > 0 and 'REQ' in cleaned
-    
+
     def _extract_required_variables(self, pattern: str) -> Set[str]:
         """
         Extract variables that are required (not optional) in the pattern.

@@ -87,6 +87,15 @@ class PatternCacheTests(unittest.TestCase):
         key2 = get_cache_key(pattern, define, subsets)
         self.assertEqual(key1, key2)
     
+    def test_quantifier_preference_is_part_of_cache_key(self):
+        builder = NFABuilder()
+        for pattern in ("A B*", "A B?", "A B{0,2}", "A (B C)*"):
+            with self.subTest(pattern=pattern):
+                self.assertNotEqual(
+                    builder._generate_pattern_signature(tokenize_pattern(pattern), {}),
+                    builder._generate_pattern_signature(tokenize_pattern(pattern + "?"), {}),
+                )
+
     def test_basic_caching(self):
         """Test basic caching functionality."""
         pattern, define, subsets = self.test_patterns[0]

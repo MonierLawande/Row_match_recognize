@@ -48,8 +48,6 @@ _COMPARISON_OPERATORS = {
     ast.GtE: operator.ge,
     ast.Is: operator.is_,
     ast.IsNot: operator.is_not,
-    ast.In: lambda a, b: a in b,
-    ast.NotIn: lambda a, b: a not in b,
 }
 
 class EvaluationMode(Enum):
@@ -451,6 +449,35 @@ def get_column_value_with_type_preservation(row: Dict[str, Any], column_name: st
     # Preserve original types - don't auto-convert
     return value
 
+def membership_values(right: Any) -> tuple:
+    """Normalize SQL IN lists, including singleton and empty lists."""
+    if isinstance(right, (str, bytes)) or not hasattr(right, "__iter__"):
+        items = (right,)
+    else:
+        items = tuple(right)
+    if len(items) == 1 and isinstance(items[0], str) and items[0] in (
+        "__EMPTY_IN_FALSE__", "__EMPTY_IN_TRUE__"
+    ):
+        return ()
+    return items
+
+
+def sql_membership(left: Any, right: Any, *, negate: bool = False) -> Optional[bool]:
+    """A match wins over NULL. Without a match, NULL leaves IN and NOT IN unknown."""
+    items = membership_values(right)
+    if not items:
+        return negate
+    if is_null(left):
+        return None
+    unknown = False
+    for item in items:
+        if is_null(item):
+            unknown = True
+        elif left == item:
+            return not negate
+    return None if unknown else negate
+
+
 def safe_compare(left: Any, right: Any, op: Union[Callable, ast.operator]) -> Any:
     """
     Perform SQL-style comparison with NULL handling.
@@ -463,6 +490,9 @@ def safe_compare(left: Any, right: Any, op: Union[Callable, ast.operator]) -> An
     Returns:
         Comparison result with SQL NULL semantics (None if any operand is NULL)
     """
+    if isinstance(op, (ast.In, ast.NotIn)):
+        return sql_membership(left, right, negate=isinstance(op, ast.NotIn))
+
     # SQL NULL semantics: any comparison with NULL is NULL (None)
     if is_null(left) or is_null(right):
         return None

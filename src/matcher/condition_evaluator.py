@@ -196,139 +196,23 @@ class ConditionEvaluator(ast.NodeVisitor):
 
     def visit_Compare(self, node: ast.Compare):
         """Handle comparison operations with SQL semantics."""
-        # Handle chained comparisons like (20 <= value <= 30) for BETWEEN
-        if len(node.ops) > 1:
-            # Handle chained comparisons by evaluating them step by step
-            left = self.visit(node.left)
-            
-            for i, (op, comparator) in enumerate(zip(node.ops, node.comparators)):
-                right = self.visit(comparator)
-                
-                # Evaluate the current comparison
-                result = self._safe_compare(left, right, op)
-                
-                # If any comparison in the chain is False, return False
-                if not result:
-                    return False
-                
-                # For the next iteration, the right becomes the new left
-                left = right
-            
-            # If all comparisons passed, return True
-            return True
-            
+        # A chain such as BETWEEN is a conjunction. FALSE takes precedence
+        # over UNKNOWN, which must survive a surrounding NOT.
         left = self.visit(node.left)
-        op = node.ops[0]
-        
-        # Debug logging for DEFINE mode comparisons
-        if self.evaluation_mode == 'DEFINE':
-            logger.debug(f"[DEBUG] COMPARE: left={left} ({type(left)}), op={op.__class__.__name__}")
-        
-        # Handle IN operator specially
-        if isinstance(op, ast.In):
-            # For IN operator, we need to check if left is in any of the comparators
-            if len(node.comparators) != 1:
-                raise ValueError("IN operator requires exactly one comparator (list/tuple)")
-            
-            right = self.visit(node.comparators[0])
-            
-            # Handle different types of right-hand side for IN
-            if isinstance(right, (list, tuple)):
-                # Handle special empty IN placeholders
-                if len(right) == 1:
-                    if right[0] == '__EMPTY_IN_FALSE__':
-                        result = False  # Empty IN should always be false
-                    elif right[0] == '__EMPTY_IN_TRUE__':
-                        result = True   # Used for NOT IN () preprocessing
-                    else:
-                        result = left in right
-                else:
-                    # Direct list/tuple comparison
-                    result = left in right
-            elif hasattr(right, '__iter__') and not isinstance(right, str):
-                # Iterable but not string
-                try:
-                    result = left in right
-                except TypeError:
-                    # If comparison fails, return False
-                    result = False
-            else:
-                # Single value - handle special placeholders
-                if right == '__EMPTY_IN_FALSE__':
-                    result = False  # Empty IN should always be false
-                elif right == '__EMPTY_IN_TRUE__':
-                    result = True   # Used for NOT IN () preprocessing
-                else:
-                    # Single value - treat as membership test
-                    result = left == right
-                
-            if self.evaluation_mode == 'DEFINE':
-                logger.debug(f"[DEBUG] IN RESULT: {left} IN {right} = {result}")
-            
-            return result
-            
-        elif isinstance(op, ast.NotIn):
-            # Handle NOT IN operator
-            if len(node.comparators) != 1:
-                raise ValueError("NOT IN operator requires exactly one comparator (list/tuple)")
-            
-            right = self.visit(node.comparators[0])
-            
-            # Handle different types of right-hand side for NOT IN
-            if isinstance(right, (list, tuple)):
-                # Handle special empty IN placeholders
-                if len(right) == 1:
-                    if right[0] == '__EMPTY_IN_FALSE__':
-                        result = False  # NOT IN with empty false placeholder
-                    elif right[0] == '__EMPTY_IN_TRUE__':
-                        result = True   # NOT IN () should always be true
-                    else:
-                        result = left not in right
-                else:
-                    # Direct list/tuple comparison
-                    result = left not in right
-            elif hasattr(right, '__iter__') and not isinstance(right, str):
-                # Iterable but not string
-                try:
-                    result = left not in right
-                except TypeError:
-                    # If comparison fails, return True (not in)
-                    result = True
-            else:
-                # Single value - handle special placeholders
-                if right == '__EMPTY_IN_FALSE__':
-                    result = False  # NOT IN with empty false placeholder
-                elif right == '__EMPTY_IN_TRUE__':
-                    result = True   # NOT IN () should always be true
-                else:
-                    # Single value - treat as membership test
-                    result = left != right
-                
-            if self.evaluation_mode == 'DEFINE':
-                logger.debug(f"[DEBUG] NOT IN RESULT: {left} NOT IN {right} = {result}")
-            
-            return result
-        
-        # Handle standard comparison operators
-        if len(node.comparators) != 1:
-            raise ValueError("Standard comparison operators require exactly one comparator")
-            
-        right = self.visit(node.comparators[0])
-        
-        if self.evaluation_mode == 'DEFINE':
-            logger.debug(f"[DEBUG] COMPARE: left={left} ({type(left)}), right={right} ({type(right)})")
-        
-        # Use the safer comparison method
-        result = self._safe_compare(left, right, op)
-        
-        # Enhanced debug logging for result
-        if self.evaluation_mode == 'DEFINE':
-            current_var = getattr(self.context, 'current_var', None)
-            logger.debug(f"[DEBUG] COMPARE RESULT: {left} {op.__class__.__name__} {right} = {result} (evaluating for var={current_var})")
-        
-        return result
+        unknown = False
+        for op, comparator in zip(node.ops, node.comparators):
+            right = self.visit(comparator)
+            result = self._safe_compare(left, right, op)
+            if result is None:
+                unknown = True
+            elif not result:
+                return False
+            left = right
+        return None if unknown else True
 
     def visit_Name(self, node: ast.Name):
+        if node.id.upper() == "NULL":
+            return None
         # Check for special functions
         if node.id.upper() == "PREV":
             return lambda col, steps=1: self.evaluate_navigation_function('PREV', col, steps)

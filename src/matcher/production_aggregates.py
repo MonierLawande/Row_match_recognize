@@ -40,7 +40,7 @@ from enum import Enum
 from dataclasses import dataclass
 
 from src.matcher.row_context import RowContext
-from src.matcher.evaluation_utils import inline_scalar_subqueries
+from src.matcher.evaluation_utils import inline_scalar_subqueries, safe_compare
 from src.utils.logging_config import get_logger, PerformanceTimer
 from src.utils.resource_profile import get_adaptive_resource_profile
 
@@ -3025,54 +3025,37 @@ class ProductionAggregateEvaluator:
         import operator
 
         if isinstance(node, ast.BoolOp):
-            values = [self._eval_filter_ast(v) for v in node.values]
-            if isinstance(node.op, ast.And):
-                return all(bool(v) for v in values)
-            if isinstance(node.op, ast.Or):
-                return any(bool(v) for v in values)
-            return False
+            is_and = isinstance(node.op, ast.And)
+            unknown = False
+            for child in node.values:
+                value = self._eval_filter_ast(child)
+                if value is None:
+                    unknown = True
+                elif bool(value) != is_and:
+                    return not is_and
+            return None if unknown else is_and
 
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-            return not bool(self._eval_filter_ast(node.operand))
+            value = self._eval_filter_ast(node.operand)
+            return None if value is None else not value
 
         if isinstance(node, ast.Compare):
             left = self._eval_filter_ast(node.left)
+            unknown = False
             for op, comparator in zip(node.ops, node.comparators):
                 right = self._eval_filter_ast(comparator)
-                # IS NULL / IS NOT NULL are defined precisely when an operand
-                # is NULL.  Other SQL comparisons with NULL are UNKNOWN and
-                # therefore do not pass a FILTER predicate.
-                if (
-                    (left is None or right is None)
-                    and not isinstance(op, (ast.Is, ast.IsNot))
-                ):
-                    return False
-                if isinstance(op, ast.Eq):
-                    ok = left == right
-                elif isinstance(op, ast.NotEq):
-                    ok = left != right
-                elif isinstance(op, ast.Gt):
-                    ok = left > right
-                elif isinstance(op, ast.GtE):
-                    ok = left >= right
-                elif isinstance(op, ast.Lt):
-                    ok = left < right
-                elif isinstance(op, ast.LtE):
-                    ok = left <= right
-                elif isinstance(op, ast.In):
-                    ok = left in right
-                elif isinstance(op, ast.NotIn):
-                    ok = left not in right
-                elif isinstance(op, ast.Is):
+                if isinstance(op, ast.Is):
                     ok = left is right
                 elif isinstance(op, ast.IsNot):
                     ok = left is not right
                 else:
-                    ok = False
-                if not ok:
+                    ok = safe_compare(left, right, op)
+                if ok is None:
+                    unknown = True
+                elif not ok:
                     return False
                 left = right
-            return True
+            return None if unknown else True
 
         if isinstance(node, ast.BinOp):
             left = self._eval_filter_ast(node.left)

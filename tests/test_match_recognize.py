@@ -41,6 +41,32 @@ class TestRowPatternMatching:
             'value': [90, 80, 70, 80, 70, 80]
         })
 
+    @pytest.mark.parametrize("pattern, lengths", [
+        ("A | A B", [1, 1]),
+        ("A B | A", [2, 2]),
+        ("(A | A B) B", [2, 2]),
+        ("(A B | A) B", [3, 2]),
+        ("A B*?", [1, 1]),
+        ("A B??", [1, 1]),
+        ("A B{0,2}?", [1, 1]),
+        ("A B*? B", [2, 2]),
+        ("A B*", [3, 2]),
+    ])
+    def test_preferred_match_must_satisfy_whole_pattern(self, pattern, lengths):
+        df = pd.DataFrame({"id": range(1, 6), "category": list("ABBAB")})
+        result = match_recognize(f"""
+            SELECT * FROM data MATCH_RECOGNIZE (
+                ORDER BY id
+                MEASURES FIRST(id) AS start_id, COUNT(*) AS n
+                ONE ROW PER MATCH
+                PATTERN ({pattern})
+                DEFINE A AS category = 'A', B AS category = 'B'
+            )
+        """, df)
+        assert result.to_dict("records") == [
+            {"start_id": 1, "n": lengths[0]}, {"start_id": 4, "n": lengths[1]}
+        ]
+
     def test_simple_query(self):
         """Test a simple match_recognize query with various features."""
         df = self.simple_data

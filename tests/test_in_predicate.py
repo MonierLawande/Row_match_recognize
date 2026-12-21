@@ -10,6 +10,7 @@ import os
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from src.executor.match_recognize import match_recognize
+from src.matcher.matcher import EnhancedMatcher
 
 class TestInPredicate:
     """Test IN predicate in DEFINE and MEASURES clauses."""
@@ -22,6 +23,32 @@ class TestInPredicate:
             'category': ['high', 'medium', 'low', 'high', 'medium', 'low'],
             'status': ['active', 'inactive', 'pending', 'active', 'pending', 'inactive']
         })
+
+    @pytest.mark.parametrize("scalar", [False, True])
+    @pytest.mark.parametrize("condition, expected", [
+        ("x IN (1, NULL)", [1]),
+        ("x NOT IN (1, NULL)", []),
+        ("NOT (x IN (1, NULL))", []),
+        ("NOT (x NOT IN (1, NULL))", [1]),
+        ("x NOT IN (1, 2)", [3]),
+        ("x NOT IN (1, NULL) OR x = 2", [2]),
+        ("x NOT IN (1, NULL) OR x IS NULL", [4]),
+    ])
+    def test_membership_with_nulls(self, monkeypatch, scalar, condition, expected):
+        if scalar:
+            monkeypatch.setattr(EnhancedMatcher, "_vectorize_simple_define_conditions",
+                                lambda self, rows: {})
+        df = pd.DataFrame({"id": [1, 2, 3, 4], "x": [1, 2, 3, None]})
+        result = match_recognize(f"""
+            SELECT * FROM data MATCH_RECOGNIZE (
+                ORDER BY id
+                MEASURES FIRST(id) AS row_id
+                ONE ROW PER MATCH
+                PATTERN (A)
+                DEFINE A AS {condition}
+            )
+        """, df)
+        assert result.to_dict("records") == [{"row_id": i} for i in expected]
 
     def test_in_predicate_with_strings(self):
         """Test IN predicate with string literals."""
