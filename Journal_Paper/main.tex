@@ -342,9 +342,9 @@ DuckDB does not implement \texttt{MATCH\_RECOGNIZE} natively; as of
 October~2026, its roadmap lists the clause as planned
 work~\cite{duckdb2026roadmap}. Lambrecht et al.~\cite{lambrecht2025democratize}
 instead translate a \texttt{MATCH\_RECOGNIZE} query into a pipeline of
-recursive common table expressions (CTEs) and window functions, so any SQL
-system that supports these constructs can evaluate it without changes to the
-database. They demonstrate the transpiler on DuckDB, and in an initial test on
+recursive common table expressions (CTEs) and window functions, so SQL
+systems that support these constructs can evaluate it without changes to the
+database engine, with dialect-specific adaptation where required. They demonstrate the transpiler on DuckDB, and in an initial test on
 one example the translated query on DuckDB ran faster than the original query
 on Trino. Findling~\cite{findling2025bringing} implements the translation rules
 as a Python transpiler and checks the generated queries in DuckDB. Some
@@ -878,31 +878,35 @@ growth. Its $R^2$ value shows how much of the measured variation the fitted
 line explains.
 
 \subsubsection{Environment and Configuration}
+\label{sec:environment}
 
 The experiments used Ubuntu~24.04.4 LTS on an Intel Core i7-11800H
 (8 cores, 16 threads, 2.30\,GHz) with 64\,GB DDR4 RAM at 3200\,MHz.
 Trino~473 and Oracle~21c EE ran in Docker containers on the host daemon.
-The recorded runtime environment included Java~11.0.25 LTS,
-Python~3.12.7, \texttt{pandas}~2.3.3, \texttt{numpy}~2.1.3, and
-\texttt{antlr4-python3-runtime}~4.13.2. ANTLR4 handles SQL parsing,
-Pandas manages the input and output tables, and custom AST and automata
-modules implement row-pattern execution.
+The recorded host environment included Java~11.0.25 LTS (Trino~473 runs on
+Java~23 inside its container), Python~3.12.7, \texttt{pandas}~2.3.3,
+\texttt{numpy}~2.1.3, and \texttt{antlr4-python3-runtime}~4.13.2. ANTLR4
+handles SQL parsing, Pandas manages the input and output tables, and custom
+AST and automata modules implement row-pattern execution.
 
-In the main benchmark, every system had the same limits: one CPU core and 32\,GB of
-memory, enforced through Linux control groups. The engine had its own group,
-and each database container mapped to a host control group. The same type of
-counter was therefore used for all three systems.
+In the main benchmark, every system had the same budget: one CPU core and
+32\,GB of memory. Database containers enforced these limits with Linux control
+groups, while the engine used CPU affinity, \texttt{RLIMIT\_AS}, and
+single-threaded numerical library settings inside a \texttt{systemd} scope
+for \texttt{memory.current} sampling.
 
-In the main benchmark, Trino used its in-memory connector. In the large-scale
-test, the memory limit was 58\,GB; Trino used a disk-backed Hive/Parquet table,
-and Oracle used a native table loaded by direct path. Systems ran one at a
-time, and the database containers were restarted before each dataset size.
-The main benchmark used five warm-up runs and twenty measured runs per cell.
-The large-scale test used two warm-up runs, five measured runs, and a
-600-second limit per query. All systems used the same host, logical queries,
-input rows, CPU allocation, and outer memory limits. Database configurations
-were left at their defaults. Appendix~\ref{app:provenance} gives the full
-protocols.
+In the main benchmark, Trino used its in-memory connector and both databases
+used their container defaults. In the large-scale test, the memory limit was
+58\,GB; Trino used \texttt{memory.max-data-per-node=32GB},
+\texttt{query.max-length=134217728}, and a local Hive/Parquet table, and
+Oracle~21c EE used a 14\,GB SGA, 18\,GB \texttt{pga\_aggregate\_target}, and
+36\,GB \texttt{pga\_aggregate\_limit} with a native direct-path table.
+Systems ran one at a time, and the database containers were restarted before
+each dataset size. The main benchmark used five warm-up runs and twenty
+measured runs per cell. The large-scale test used two warm-up runs, five
+measured runs, and a 600-second limit per query. All systems used the same
+host, logical queries, input rows, CPU allocation, and outer memory limits.
+Appendix~\ref{app:provenance} gives the full protocols.
 
 \subsection{Datasets and Test Patterns}
 
@@ -992,10 +996,12 @@ D ($\pounds50<p\le\pounds100$), and E ($p>\pounds100$). Each row carries a seque
 
 \paragraph{Amazon Reviews 2023}
 For the larger inputs needed by the scalability test, we use the Amazon Reviews 2023 corpus~\cite{hou2024amazonreviews} from the
-McAuley Lab at UC San Diego, roughly 571\,million review events. We use only the fields needed for matching: \texttt{user\_id},
-\texttt{parent\_asin}, \texttt{rating}, and \texttt{timestamp}; review text,
-images, and product metadata are excluded. Reviews from five product categories are combined in global timestamp order, and each review's 1--5 rating is mapped to the same A--E
-alphabet, so the same pattern families apply to both datasets.
+McAuley Lab at UC San Diego, roughly 571\,million review events.
+We read only \texttt{rating} and \texttt{timestamp}; review text, images,
+and product metadata are excluded. Reviews from five product categories are
+combined in global timestamp order, and each rating is rounded and clipped to
+1--5 before mapping to the same A--E alphabet (six zero-rated rows are mapped
+to category~A), so corresponding pattern families apply to both datasets.
 
 \paragraph{Test patterns}
 
@@ -1083,8 +1089,8 @@ Oracle, the proposed engine, and hand-written Pandas functions. Second, the
 main benchmark returns identical normalized results in all 30 pattern--size
 combinations across the three systems (Table~\ref{tab:match_counts}). Every
 completed database result in the large-scale test also agrees with the engine.
-Third, the recorded regression snapshot contains 709 passing tests, covering
-pattern constructs, output modes, navigation, and aggregation
+Third, the current repository revision on the title page passes 776 regression
+tests, covering pattern constructs, output modes, navigation, and aggregation
 behavior.
 These checks provide evidence for the tested semantics; they do not establish
 full SQL:2016 conformance or cover every possible combination of features.
@@ -1149,14 +1155,17 @@ not necessarily small for arbitrary patterns. Reaching a construction limit
 raises an error; an incomplete DFA is not executed or cached.
 
 Consider a fixed pattern that supports the compiled row-local path and uses
-the default skip policy. On this path,
-predicate preparation costs $O(nd)$ and matching with output construction costs
-$O(n+k\ell)$. Sorting costs $\sum_h O(n_h\log n_h)$ over partitions of $n_h$
-rows, bounded by $O(n\log n)$, and an $O(n)$ order check avoids sorting already
-ordered input. With fixed $d$ and non-overlapping, nonempty matches,
-$k\ell=O(n)$: the ordered benchmark path is therefore $\Theta(n)$, and the
-unordered case is $O(n\log n)$. Extra memory on this path is
-$O(nd+n+k\ell)$, or $O(n)$ for the fixed benchmark queries.
+the default skip policy. On this path, predicate preparation costs $O(nd)$.
+Matching can reach $O(n^2)$ in the worst case because failed attempts restart
+at \texttt{start + 1} without memoization (e.g., \texttt{complex\_nested} on
+all-\texttt{A} ordered input grew from 0.011\,s at 500 rows to 0.604\,s at
+4,000 rows). When failed attempts have bounded length, matching and output
+construction cost $O(n+k\ell)$. Sorting costs $\sum_h O(n_h\log n_h)$ over
+partitions of $n_h$ rows, bounded by $O(n\log n)$, and an $O(n)$ order check
+avoids sorting already ordered input. With bounded failed attempts, fixed $d$,
+and non-overlapping, nonempty matches, $k\ell=O(n)$: the ordered path is
+therefore $\Theta(n)$, and the unordered case is $O(n\log n)$. Extra memory on
+this path is $O(nd+n+k\ell)$, or $O(n)$ for the fixed benchmark queries.
 
 These bounds do not cover every supported expression, output mode, or skip
 policy. General evaluation and preference-ordered exact search can depend on
@@ -1242,7 +1251,8 @@ Memory values are in MiB; the axis labels read MB.}
 Query memory measures the increase above the pre-query baseline. Footprint
 measures total memory use, including the input DataFrame, Trino JVM heap, or
 Oracle SGA. The measurement boundaries also differ: the engine is measured
-as one Python process, while each database is measured as a full container.
+as one Python process (retaining prior iteration outputs until cell
+aggregation), while each database is measured as a full container.
 
 Table~\ref{tab:memory_cache} and Fig.~\ref{fig:query-memory} show that mean
 engine query memory increases from 6.9 MiB at 100K rows to 163.1 MiB at the
@@ -1430,15 +1440,19 @@ conformance. The window form (R020), conditional and subquery ordering keys,
 arbitrary user-defined aggregates, and general relational query planning are
 outside the evaluated scope. Nested or unbounded quantifiers can increase
 automaton size, and \texttt{PERMUTE} expands factorially; compilation limits
-can therefore reject large patterns. State-dependent or ambiguous cases may
-require exact search, which has no general linear bound and raises an error
-when its search budget is exhausted.
+can therefore reject large patterns. The compiled row-local DFA path can
+also take $O(n^2)$ time on adversarial inputs with repeated long failed
+attempts. State-dependent or ambiguous cases may require exact search, which
+has no general linear bound and raises an error when its search budget is
+exhausted.
 
 The input DataFrame and result must stay in memory. At the largest
 scalability size, the engine's four-family mean footprint exceeds Oracle's,
 so lower execution time does not always mean lower memory use. Results come
 from one workstation, one CPU core, single-partition queries, five timed
-pattern families, and default database configurations. Storage representations
+pattern families, and container defaults in the main matrix (with the settings
+in Section~\ref{sec:environment} for the large-scale test). Storage
+representations
 also differ in the scale study, and loading time is excluded. All optimizations were measured together; no ablation study measured their
 separate effects.
 
@@ -1509,8 +1523,8 @@ Systems ran one at a time, so they did not compete for the same CPU core
 or memory. The engine results use the implementation revision recorded on
 the separate title page.
 Trino and Oracle values were kept from earlier experiments that followed the
-same protocol. The recorded regression snapshot contains 709 passing cases; this is the
-historical evaluation count.
+same protocol. The current repository revision on the title page passes 776
+regression tests; timed benchmarks were run on the benchmark revision.
 
 \paragraph{Benchmark protocols}
 The evaluation used four fixed protocols:
@@ -1538,7 +1552,9 @@ The evaluation used four fixed protocols:
 Memory was sampled every 50\,ms from \texttt{memory.current}, the total that
 version~2 of the Linux control-group (cgroup) interface reports for a group of
 processes. The incremental peak subtracts a five-second pre-query baseline.
-For the proposed engine the absolute peak covers its process; for Trino and
+For the proposed engine the absolute peak covers its process (including
+outputs retained in memory across measured runs in the cell); incremental
+peaks subtract the pre-query baseline before each run. For Trino and
 Oracle it covers the full database container. Timing includes query execution
 and result construction or retrieval, while data generation and loading are
 excluded. Memory values use MiB and GiB throughout; the plots keep MB/GB axis
