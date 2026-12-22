@@ -1154,18 +1154,21 @@ these costs are constant with respect to $n$ for a fixed query, but they are
 not necessarily small for arbitrary patterns. Reaching a construction limit
 raises an error; an incomplete DFA is not executed or cached.
 
-Consider a fixed pattern that supports the compiled row-local path and uses
-the default skip policy. On this path, predicate preparation costs $O(nd)$.
-Matching can reach $O(n^2)$ in the worst case because failed attempts restart
-at \texttt{start + 1} without memoization (e.g., \texttt{complex\_nested} on
-all-\texttt{A} ordered input grew from 0.011\,s at 500 rows to 0.604\,s at
-4,000 rows). When failed attempts have bounded length, matching and output
-construction cost $O(n+k\ell)$. Sorting costs $\sum_h O(n_h\log n_h)$ over
-partitions of $n_h$ rows, bounded by $O(n\log n)$, and an $O(n)$ order check
-avoids sorting already ordered input. With bounded failed attempts, fixed $d$,
-and non-overlapping, nonempty matches, $k\ell=O(n)$: the ordered path is
-therefore $\Theta(n)$, and the unordered case is $O(n\log n)$. Extra memory on
-this path is $O(nd+n+k\ell)$, or $O(n)$ for the fixed benchmark queries.
+For a fixed pattern on the row-local DFA path, preparing predicate masks
+costs $O(nd)$. Consider \texttt{complex\_nested} (Table~\ref{tab:pattern_definitions})
+on one ordered partition of alternating \texttt{A} and \texttt{B} rows.
+Each run has length one, so the engine checks every row. From each starting row,
+\texttt{(A|B)+} consumes all remaining rows, but the match fails because
+there is no \texttt{C}. Retrying from the next row gives
+$n+(n-1)+\cdots+1=n(n+1)/2$ transitions and $\Theta(n^2)$ matching time.
+
+Under the default skip policy, nonempty matches do not overlap. If each
+failed attempt and each scan past a match has bounded length, matching and
+output cost $O(n+k\ell)$. For fixed $d$ and nonempty matches, $k\ell=O(n)$.
+An $O(n)$ order check keeps total time at $\Theta(n)$ for ordered input.
+Otherwise, sorting partitions of size $n_h$ adds $\sum_h O(n_h\log n_h)$,
+bounded by $O(n\log n)$. Extra space is $O(nd+n+k\ell)$, or $O(n)$ for
+the fixed benchmark queries.
 
 These bounds do not cover every supported expression, output mode, or skip
 policy. General evaluation and preference-ordered exact search can depend on
