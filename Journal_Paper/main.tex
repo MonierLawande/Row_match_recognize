@@ -551,7 +551,7 @@ syntax~\cite{parr2013definitive,antlr_trino_sql}. ANTLR4 generates the lexer,
 parser, and traversal classes from the grammar files. Listing~\ref{lst:grammar}
 shows the adapted row-pattern rule.
 
-\begin{lstlisting}[language={},basicstyle=\ttfamily\scriptsize,caption={The \texttt{patternRecognition} rule adapted from the community Trino ANTLR4 grammar},label={lst:grammar}]
+\begin{lstlisting}[language={},basicstyle=\ttfamily\scriptsize,float=htbp,caption={The \texttt{patternRecognition} rule adapted from the community Trino ANTLR4 grammar},label={lst:grammar}]
 patternRecognition
   : aliasedRelation (
       MATCH_RECOGNIZE_ LPAREN_
@@ -939,7 +939,7 @@ Table~\ref{tab:orders} shows all eight rows.
     cust\_2 & 2020-05-18 &   6 \\
     \bottomrule
   \end{tabular}
-\caption{Sample “orders” dataset (\texttt{customer\_id}, \texttt{order\_date}, \texttt{price})}
+\caption{Sample ``orders'' dataset (\texttt{customer\_id}, \texttt{order\_date}, \texttt{price})}
   \label{tab:orders}
 \end{table}
 
@@ -949,18 +949,15 @@ rows with an SQL \texttt{VALUES} clause and compare the matched rows and
 measures with Trino. Listings~\ref{lst:orders-create} and~\ref{lst:orders-insert}
 show how the table is created and loaded in Trino.
 
-\begin{lstlisting}[language=SQL,basicstyle=\ttfamily\small, backgroundcolor=\color{gray!10} ,caption={Creating the in-memory table in Trino },label={lst:orders-create}]
+\begin{lstlisting}[language=SQL,basicstyle=\ttfamily\small,backgroundcolor=\color{gray!10},float=htbp,caption={Creating the in-memory table in Trino},label={lst:orders-create}]
 CREATE TABLE memory.default.orders (
     customer_id VARCHAR,
     order_date DATE,
     price INTEGER
 );
-
 \end{lstlisting}
 
-
-\begin{lstlisting}[language=SQL,basicstyle=\ttfamily\small, backgroundcolor=\color{gray!10},caption={Inserting data into the table },label={lst:orders-insert}]
-
+\begin{lstlisting}[language=SQL,basicstyle=\ttfamily\small,backgroundcolor=\color{gray!10},float=htbp,caption={Inserting data into the table},label={lst:orders-insert}]
 INSERT INTO memory.default.orders
 VALUES
     ('cust_1', DATE '2020-05-11', 100),
@@ -971,8 +968,8 @@ VALUES
     ('cust_1', DATE '2020-05-16',  50),
     ('cust_1', DATE '2020-05-17', 100),
     ('cust_2', DATE '2020-05-18',   6);
-
 \end{lstlisting}
+\FloatBarrier
 
 
 
@@ -1184,16 +1181,17 @@ rows, $\log_2 n$ changes only from about 17 to 21, so the observed curve can
 still appear nearly straight. A high $R^2$ describes the measured range and
 does not prove a general complexity bound.
 
+\FloatBarrier
 \subsection{Empirical and Cross-System Analysis}\label{sec:empirical}
 
 \subsubsection{Execution Time Performance}
 
-\begin{figure*}[t]
+\begin{figure}[htbp]
 \centering
 \includegraphics[width=\textwidth]{viz_summary_by_pattern.png}
 \caption{Performance summary by pattern family: throughput (left, higher is better) and execution time (right, lower is better).}
 \label{fig:summary-pattern}
-\end{figure*}
+\end{figure}
 
 Table~\ref{tab:pattern_summary} and Fig.~\ref{fig:summary-pattern} show
 averages over the six sizes for each pattern family. The
@@ -1203,13 +1201,12 @@ has the lowest mean time for every family. Its mean throughput ranges from
 2.58 million rows/sec for \texttt{complex\_nested} to 8.13 million for
 \texttt{simple\_sequence}.
 
-
-\begin{figure*}[t]
+\begin{figure}[htbp]
 \centering
 \includegraphics[width=\textwidth]{viz_summary_by_size.png}
 \caption{Performance summary by dataset size: average throughput and execution time of the three systems at each size.}
 \label{fig:summary-size}
-\end{figure*}
+\end{figure}
 
 Table~\ref{tab:size_summary} and Fig.~\ref{fig:summary-size} show the same
 results grouped by input size. The engine has the lowest time in all 30 cells.
@@ -1220,15 +1217,15 @@ Table~\ref{tab:execution_times} gives the engine's time for each pattern--size
 cell. Time grows close to linearly for all five families. The per-family
 linear fits give $R^2=0.9904$--$0.9997$ over the measured sizes.
 
+\FloatBarrier
 \subsubsection{Throughput Analysis}
 
-
-\begin{figure*}[t]
+\begin{figure}[htbp]
 \centering
 \includegraphics[width=\textwidth]{viz_throughput.png}
 \caption{Throughput by pattern, size, and system.}
 \label{fig:throughput}
-\end{figure*}
+\end{figure}
 
 Table~\ref{tab:throughput} and Fig.~\ref{fig:throughput} show that throughput
 stays within a similar range as input size increases. This agrees with the
@@ -1240,16 +1237,16 @@ lowest mean throughput in each system: 2.58 million rows/sec for the engine,
 0.51 million for Oracle, and 0.24 million for Trino
 (Fig.~\ref{fig:summary-pattern}).
 
+\FloatBarrier
 \subsubsection{Memory Consumption Analysis}
 
-
-\begin{figure*}[t]
+\begin{figure}[htbp]
 \centering
 \includegraphics[width=\textwidth]{viz_query_memory.png}
 \caption{Mean incremental query peaks by pattern, size, and system.
 Memory values are in MiB; the axis labels read MB.}
 \label{fig:query-memory}
-\end{figure*}
+\end{figure}
 
 Query memory measures the increase above the pre-query baseline. Footprint
 measures total memory use, including the input DataFrame, Trino JVM heap, or
@@ -1271,6 +1268,7 @@ largest cell mean is 524 MiB, compared with 2,057 MiB for Oracle and
 14,993 MiB for Trino. These database figures include memory already in use;
 Trino's input table is held in the JVM heap.
 
+\FloatBarrier
 \subsubsection{Sensitivity and Boundary Analysis}
 \label{sec:sensitivity}
 
@@ -1309,11 +1307,11 @@ ambiguous cases may need exact search when a faster supported plan does not
 apply. Exact search can be exponential and raises an error when its work
 limit is reached.
 
+\FloatBarrier
 \subsubsection{Scalability on Large-Scale Data}
 \label{sec:scalability}
 
-
-\begin{figure*}[t]
+\begin{figure}[htbp]
 \centering
 \includegraphics[width=\textwidth]{viz_stress_volume.png}
 \caption{Volume scaling on Amazon Reviews: means over the same four pattern
@@ -1321,7 +1319,7 @@ families completed by all three systems at every size. Execution time is shown
 on the left and absolute peak footprint on the right. Memory values are in GiB;
 the axis label reads GB.}
 \label{fig:stress-volume}
-\end{figure*}
+\end{figure}
 
 Table~\ref{tab:stress_volume} and Fig.~\ref{fig:stress-volume} show the
 large-scale results. The engine and Oracle complete all 35 cells. Trino
