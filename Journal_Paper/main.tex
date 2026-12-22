@@ -581,7 +581,7 @@ text. The restricted evaluator later parses the \texttt{DEFINE} predicates
 and \texttt{MEASURES} expressions.
 
 The main execution path supports one \texttt{MATCH\_RECOGNIZE} clause inside a top-level
-\texttt{SELECT}, with an optional outer \texttt{ORDER BY}. While SQL:2016
+\texttt{SELECT}, with an optional outer \texttt{ORDER BY} (Appendix~\ref{Full_SQL}). While SQL:2016
 requires \texttt{DEFINE}, the engine also accepts queries without it; ordering
 keys support per-key \texttt{ASC}/\texttt{DESC} direction and
 \texttt{NULLS FIRST}/\texttt{NULLS LAST}, and a key may also be an expression
@@ -1571,6 +1571,7 @@ of an invalid run, such as a wrong revision, incorrect resource
 limits, host contention, sampler failure, process failure, or incomplete
 output.
 
+\FloatBarrier
 \subsection{Match Counts}
 \label{app:match-counts}
 
@@ -1580,7 +1581,7 @@ counts are identical across the three systems. In this dataset,
 \texttt{optional\_pattern} produces the largest output and
 \texttt{alternation} the smallest.
 
-\begin{table*}[t]
+\begin{table}[htbp]
 \centering\small
 
 \begin{tabular}{@{\extracolsep{\fill}}lrrrrrr}
@@ -1598,8 +1599,9 @@ counts are identical across the three systems. In this dataset,
 \end{tabular}
 \caption{Returned Rows by Pattern and Dataset Size under \texttt{ONE ROW PER MATCH} (Identical for the Three Systems)}
 \label{tab:match_counts}
-\end{table*}
+\end{table}
 
+\FloatBarrier
 \subsection{Detailed Benchmark Tables}
 \label{app:benchmark-tables}
 
@@ -1611,7 +1613,7 @@ mean time. Comparison ratios were computed
 before display rounding, so they may differ slightly from ratios of the printed
 times.
 
-\begin{table*}[t]
+\begin{table}[htbp]
 \centering\small
 
 \begin{adjustbox}{max width=\textwidth}
@@ -1631,9 +1633,9 @@ times.
 \end{adjustbox}
 \caption{Pattern Performance Summary (5 Patterns $\times$ 6 Dataset Sizes = 30 Tests per System)}
 \label{tab:pattern_summary}
-\end{table*}
+\end{table}
 
-\begin{table*}[t]
+\begin{table}[htbp]
 \centering\small
 
 \begin{tabular}{lrrrrr}
@@ -1651,9 +1653,9 @@ times.
 \end{tabular}
 \caption{Performance Summary by Dataset Size}
 \label{tab:size_summary}
-\end{table*}
+\end{table}
 
-\begin{table*}[t]
+\begin{table}[htbp]
 \centering\small
 
 \begin{tabular}{@{\extracolsep{\fill}}lrrrrrr}
@@ -1671,9 +1673,9 @@ times.
 \end{tabular}
 \caption{Engine Execution Time (seconds) by Pattern and Dataset Size}
 \label{tab:execution_times}
-\end{table*}
+\end{table}
 
-\begin{table*}[t]
+\begin{table}[htbp]
 \centering\small
 
 \begin{tabular}{@{\extracolsep{\fill}}lrrrrrr}
@@ -1691,9 +1693,9 @@ times.
 \end{tabular}
 \caption{Engine Throughput (million rows/sec) by Pattern and Dataset Size}
 \label{tab:throughput}
-\end{table*}
+\end{table}
 
-\begin{table*}[t]
+\begin{table}[htbp]
 \centering\small
 
 \begin{tabular}{lrrrrrr}
@@ -1712,8 +1714,9 @@ times.
 \end{tabular}
 \caption{Memory by Dataset Size: Average Query Peak and Deployment Footprint of the Three Systems (MiB)}
 \label{tab:memory_cache}
-\end{table*}
+\end{table}
 
+\FloatBarrier
 \subsection{Ordered vs.\ Shuffled Input and the State-Dependent Pattern}
 \label{app:sensitivity}
 
@@ -1725,7 +1728,7 @@ in all 90 system--pattern--size cells (Table~\ref{tab:ordering_by_size}). The
 Oracle value below one at 100K rows is within small-run variation and does not
 show that shuffling improves execution.
 
-\begin{table*}[t]
+\begin{table}[htbp]
 \centering\small
 
 \setlength{\tabcolsep}{4pt}
@@ -1749,14 +1752,15 @@ Average & 0.167 & 0.240 & 1.43$\times$ & 1.045 & 1.083 & 1.04$\times$ & 1.978 & 
 \end{adjustbox}
 \caption{Execution Time (seconds) and Slowdown by Dataset Size for Ordered (``ord'') and Shuffled (``shuf'') Input. The \textit{Average} row reports the ratio of overall average times.}
 \label{tab:ordering_by_size}
-\end{table*}
+\end{table}
 
+\FloatBarrier
 The state-dependent pattern uses \texttt{price > AVG(A.price)} in
 \texttt{DEFINE}. For this supported form, the engine evaluates the running
 aggregate incrementally in one scan, and all three systems return the same
 output (Table~\ref{tab:worstcase_coverage}).
 
-\begin{table*}[t]
+\begin{table}[htbp]
 \centering\small
 
 \begin{tabular}{lrrrrr}
@@ -1774,10 +1778,112 @@ output (Table~\ref{tab:worstcase_coverage}).
 \end{tabular}
 \caption{Mean Execution Time (seconds) for the State-Dependent Aggregate Pattern}
 \label{tab:worstcase_coverage}
-\end{table*}
+\end{table}
 
-\subsection{SQL Clause Syntax Reference} \label{Full_SQL}
-\begin{verbatim}
+\FloatBarrier
+\subsection{Stress-Test Results}
+\label{app:stress-tables}
+
+The stress test in Section~\ref{sec:scalability} uses the Amazon Reviews 2023
+corpus from 5M to 227.9M rows. The three systems use equivalent queries and
+logical rows, but their storage representations differ: the proposed engine
+holds a DataFrame in RAM, Trino scans a Hive/Parquet table, and Oracle~21c EE
+scans a native table. Loading time is excluded, and every completed database
+result was checked against the engine output. In total, 103 of 105 cells
+completed; the two incomplete Trino cells reached the time limit
+(Tables~\ref{tab:stress_volume} and~\ref{tab:stress_mem}).
+
+\begin{table}[htbp]
+\centering\footnotesize
+
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Dataset Size} & \texttt{simple\_sequence} & \texttt{alternation} & \texttt{quantified} & \texttt{optional\_pattern} & \texttt{complex\_nested} \\
+\midrule
+\multicolumn{6}{@{}l}{\textit{Proposed engine}}\\*
+5M & 0.60\,$\pm$\,0.01 & 0.67\,$\pm$\,0.00 & 0.60\,$\pm$\,0.01 & 0.70\,$\pm$\,0.01 & 2.34\,$\pm$\,0.02 \\
+10M & 1.30\,$\pm$\,0.00 & 1.36\,$\pm$\,0.01 & 1.37\,$\pm$\,0.02 & 1.57\,$\pm$\,0.00 & 4.81\,$\pm$\,0.09 \\
+20M & 2.67\,$\pm$\,0.02 & 2.73\,$\pm$\,0.02 & 2.72\,$\pm$\,0.03 & 3.11\,$\pm$\,0.02 & 9.54\,$\pm$\,0.06 \\
+40M & 5.26\,$\pm$\,0.01 & 5.29\,$\pm$\,0.01 & 5.44\,$\pm$\,0.05 & 6.19\,$\pm$\,0.07 & 19.50\,$\pm$\,0.38 \\
+80M & 9.97\,$\pm$\,0.14 & 9.36\,$\pm$\,0.02 & 10.09\,$\pm$\,0.25 & 11.62\,$\pm$\,0.09 & 38.78\,$\pm$\,1.38 \\
+160M & 19.49\,$\pm$\,0.02 & 19.04\,$\pm$\,0.27 & 20.87\,$\pm$\,0.19 & 23.94\,$\pm$\,0.06 & 77.03\,$\pm$\,2.24 \\
+227.9M & 27.79\,$\pm$\,0.04 & 24.81\,$\pm$\,0.15 & 29.34\,$\pm$\,0.08 & 33.76\,$\pm$\,0.06 & 105.99\,$\pm$\,2.28 \\
+\addlinespace[3pt]
+\multicolumn{6}{@{}l}{\textit{Oracle~21c EE}}\\*
+5M & 4.27\,$\pm$\,0.05 & 1.88\,$\pm$\,0.01 & 4.83\,$\pm$\,0.02 & 3.10\,$\pm$\,0.02 & 7.42\,$\pm$\,0.03 \\
+10M & 8.78\,$\pm$\,0.00 & 3.65\,$\pm$\,0.02 & 9.95\,$\pm$\,0.11 & 6.22\,$\pm$\,0.01 & 15.25\,$\pm$\,0.12 \\
+20M & 18.05\,$\pm$\,0.08 & 7.22\,$\pm$\,0.02 & 20.55\,$\pm$\,0.05 & 12.55\,$\pm$\,0.05 & 31.18\,$\pm$\,0.12 \\
+40M & 48.89\,$\pm$\,0.41 & 23.54\,$\pm$\,0.63 & 54.54\,$\pm$\,0.66 & 35.98\,$\pm$\,0.45 & 78.75\,$\pm$\,0.72 \\
+80M & 100.55\,$\pm$\,1.16 & 46.08\,$\pm$\,1.26 & 111.99\,$\pm$\,1.15 & 71.67\,$\pm$\,1.11 & 160.26\,$\pm$\,1.43 \\
+160M & 226.56\,$\pm$\,2.02 & 103.42\,$\pm$\,3.83 & 243.30\,$\pm$\,4.42 & 153.30\,$\pm$\,3.38 & 335.53\,$\pm$\,4.38 \\
+227.9M & 355.62\,$\pm$\,8.88 & 183.46\,$\pm$\,9.08 & 371.81\,$\pm$\,8.03 & 255.91\,$\pm$\,7.55 & 498.04\,$\pm$\,9.54 \\
+\addlinespace[3pt]
+\multicolumn{6}{@{}l}{\textit{Trino~473 (disk connector)}}\\*
+5M & 10.58\,$\pm$\,0.17 & 4.15\,$\pm$\,0.18 & 10.90\,$\pm$\,0.32 & 7.20\,$\pm$\,0.09 & 16.05\,$\pm$\,0.05 \\
+10M & 19.17\,$\pm$\,0.17 & 8.00\,$\pm$\,0.14 & 22.70\,$\pm$\,0.51 & 14.19\,$\pm$\,0.10 & 32.72\,$\pm$\,0.34 \\
+20M & 39.75\,$\pm$\,0.39 & 15.89\,$\pm$\,0.08 & 45.53\,$\pm$\,0.15 & 29.04\,$\pm$\,0.09 & 70.32\,$\pm$\,0.06 \\
+40M & 79.35\,$\pm$\,0.49 & 29.75\,$\pm$\,0.06 & 94.96\,$\pm$\,0.47 & 58.31\,$\pm$\,0.22 & 144.54\,$\pm$\,2.84 \\
+80M & 163.39\,$\pm$\,0.86 & 57.13\,$\pm$\,0.14 & 191.85\,$\pm$\,0.39 & 115.97\,$\pm$\,0.24 & 287.75\,$\pm$\,0.55 \\
+160M & 364.58\,$\pm$\,2.02 & 111.17\,$\pm$\,0.65 & 423.30\,$\pm$\,1.02 & 253.00\,$\pm$\,6.50 & \textit{timeout} \\
+227.9M & 483.85\,$\pm$\,17.26 & 154.04\,$\pm$\,0.90 & 553.56\,$\pm$\,2.83 & 310.91\,$\pm$\,1.58 & \textit{timeout} \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{Execution Time (seconds; mean\,$\pm$\,standard deviation [SD]) on the Amazon Reviews Corpus; \textit{timeout} marks a query that exceeded the 600-second budget}
+\label{tab:stress_volume}
+\end{table}
+
+\begin{table}[htbp]
+\centering\footnotesize
+
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{@{\extracolsep{\fill}}lccccc}
+\toprule
+\textbf{Dataset Size} & \texttt{simple\_sequence} & \texttt{alternation} & \texttt{quantified} & \texttt{optional\_pattern} & \texttt{complex\_nested} \\
+\midrule
+\multicolumn{6}{@{}l}{\textit{Proposed engine}}\\*
+5M & 0.66 & 0.59 & 0.75 & 0.80 & 0.77 \\
+10M & 1.26 & 1.21 & 1.44 & 1.52 & 1.47 \\
+20M & 2.53 & 2.45 & 2.84 & 3.06 & 3.03 \\
+40M & 4.93 & 4.78 & 5.57 & 6.00 & 5.97 \\
+80M & 9.51 & 9.03 & 10.75 & 11.64 & 9.90 \\
+160M & 18.92 & 17.97 & 21.49 & 23.06 & 19.71 \\
+227.9M & 30.08 & 28.36 & 33.40 & 35.67 & 30.89 \\
+\addlinespace[3pt]
+\multicolumn{6}{@{}l}{\textit{Oracle~21c EE}}\\*
+5M & 15.49 & 15.49 & 15.50 & 15.50 & 15.50 \\
+10M & 15.25 & 15.28 & 15.28 & 15.28 & 15.26 \\
+20M & 15.74 & 15.73 & 15.76 & 15.72 & 15.88 \\
+40M & 17.18 & 17.19 & 17.36 & 17.39 & 17.40 \\
+80M & 19.78 & 19.94 & 19.99 & 19.93 & 19.99 \\
+160M & 25.63 & 25.63 & 25.63 & 25.70 & 25.69 \\
+227.9M & 27.02 & 26.87 & 26.98 & 27.72 & 27.71 \\
+\addlinespace[3pt]
+\multicolumn{6}{@{}l}{\textit{Trino~473 (disk connector)}}\\*
+5M & 13.32 & 13.35 & 13.38 & 13.39 & 13.40 \\
+10M & 13.59 & 13.60 & 13.61 & 13.62 & 13.83 \\
+20M & 13.88 & 13.90 & 13.92 & 14.12 & 16.23 \\
+40M & 18.99 & 20.48 & 21.45 & 22.86 & 27.20 \\
+80M & 25.31 & 30.07 & 38.40 & 47.51 & 47.55 \\
+160M & 30.60 & 39.23 & 47.87 & 47.97 & \textit{timeout} \\
+227.9M & 37.83 & 47.46 & 47.48 & 36.42 & \textit{timeout} \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\caption{Mean sampled absolute peak footprint (GiB) on Amazon Reviews;
+\textit{timeout} denotes an incomplete query.}
+\label{tab:stress_mem}
+\end{table}
+
+\FloatBarrier
+\subsection{SQL Clause Syntax Reference}\label{Full_SQL}
+
+The summary below shows the clause syntax accepted by the engine's grammar
+(Listing~\ref{lst:grammar}), where \texttt{DEFINE} is optional in contrast to
+strict SQL:2016 (Listing~\ref{lst:mr-structure}).
+
+\begin{lstlisting}[language=SQL,basicstyle=\ttfamily\small,frame=single,numbers=none,backgroundcolor=\color{backcolour}]
 SELECT <select list>
 FROM <source table>
 MATCH_RECOGNIZE
@@ -1791,8 +1897,9 @@ MATCH_RECOGNIZE
   [ SUBSET <subset list> ]
   [ DEFINE <definition list> ]
 ) [ [AS] <table alias> ];
-\end{verbatim}
+\end{lstlisting}
 
+\FloatBarrier
 \subsection{Step-by-Step Execution Analysis}\label{Step-by-Step}
 
 The following examples find three consecutive purchases with decreasing
@@ -1803,7 +1910,7 @@ the last row of each match.
 \begin{lstlisting}[basicstyle=\ttfamily\footnotesize,language=Python,
                    caption={Procedural Pandas baseline for consecutive price declines},
                    label={lst:UDF-match-recognize},
-                   frame=single]
+                   frame=single,float=htbp]
 import pandas as pd
 
 def detect_dip(df, cust_col="customer_id",
@@ -1834,6 +1941,7 @@ result_df = detect_dip(df)
 print(result_df)
 \end{lstlisting}
 
+\FloatBarrier
 Listing~\ref{lst:basic-match-recognize} expresses the same task using the
 proposed engine. Its omitted skip clause defaults to
 \texttt{AFTER MATCH SKIP PAST LAST ROW}, matching the policy in the Pandas
@@ -1843,7 +1951,7 @@ purchase dates, and the final price.
 \begin{lstlisting}[language=Python,
                    caption={Using \texttt{MATCH\_RECOGNIZE}},
                    label={lst:basic-match-recognize},
-                   frame=single]
+                   frame=single,float=htbp]
 import pandas as pd
 from src.executor.match_recognize import match_recognize
 df['order_date'] = pd.to_datetime(df['order_date'])
@@ -1869,6 +1977,7 @@ output_df = match_recognize(query, df)
 print(output_df)
 \end{lstlisting}
 
+\FloatBarrier
 This walkthrough applies Listing~\ref{lst:basic-match-recognize} to the eight
 orders in Table~\ref{tab:orders}. Positions within a sorted customer partition
 are zero-based and differ from positions in the original interleaved table.
@@ -1915,7 +2024,7 @@ are zero-based and differ from positions in the original interleaved table.
     gives the single result row.
 \end{enumerate}
 
-\begin{table}[H]
+\begin{table}[htbp]
 \centering\small
 \begin{tabular}{l l l r}
 \toprule
@@ -1931,102 +2040,5 @@ are zero-based and differ from positions in the original interleaved table.
 The match describes three consecutive purchases with declining prices for
 \texttt{cust\_1}; it does not imply that all of this customer's purchases
 follow a declining trend.
-
-\onecolumn
-\raggedbottom
-\subsection{Stress-Test Results}
-\label{app:stress-tables}
-
-The stress test in Section~\ref{sec:scalability} uses the Amazon Reviews 2023
-corpus from 5M to 227.9M rows. The three systems use equivalent queries and
-logical rows, but their storage representations differ: the proposed engine
-holds a DataFrame in RAM, Trino scans a Hive/Parquet table, and Oracle~21c EE
-scans a native table. Loading time is excluded, and every completed database
-result was checked against the engine output. In total, 103 of 105 cells
-completed; the two incomplete Trino cells reached the time limit
-(Tables~\ref{tab:stress_volume} and~\ref{tab:stress_mem}).
-
-\begin{table}[H]
-\centering\footnotesize
-
-\begin{adjustbox}{max width=\textwidth}
-\begin{tabular}{@{}lccccc@{}}
-\toprule
-\textbf{Dataset Size} & \texttt{simple\_sequence} & \texttt{alternation} & \texttt{quantified} & \texttt{optional\_pattern} & \texttt{complex\_nested} \\
-\midrule
-\multicolumn{6}{@{}l}{\textit{Proposed engine}}\\*
-5M & 0.60\,$\pm$\,0.01 & 0.67\,$\pm$\,0.00 & 0.60\,$\pm$\,0.01 & 0.70\,$\pm$\,0.01 & 2.34\,$\pm$\,0.02 \\
-10M & 1.30\,$\pm$\,0.00 & 1.36\,$\pm$\,0.01 & 1.37\,$\pm$\,0.02 & 1.57\,$\pm$\,0.00 & 4.81\,$\pm$\,0.09 \\
-20M & 2.67\,$\pm$\,0.02 & 2.73\,$\pm$\,0.02 & 2.72\,$\pm$\,0.03 & 3.11\,$\pm$\,0.02 & 9.54\,$\pm$\,0.06 \\
-40M & 5.26\,$\pm$\,0.01 & 5.29\,$\pm$\,0.01 & 5.44\,$\pm$\,0.05 & 6.19\,$\pm$\,0.07 & 19.50\,$\pm$\,0.38 \\
-80M & 9.97\,$\pm$\,0.14 & 9.36\,$\pm$\,0.02 & 10.09\,$\pm$\,0.25 & 11.62\,$\pm$\,0.09 & 38.78\,$\pm$\,1.38 \\
-160M & 19.49\,$\pm$\,0.02 & 19.04\,$\pm$\,0.27 & 20.87\,$\pm$\,0.19 & 23.94\,$\pm$\,0.06 & 77.03\,$\pm$\,2.24 \\
-227.9M & 27.79\,$\pm$\,0.04 & 24.81\,$\pm$\,0.15 & 29.34\,$\pm$\,0.08 & 33.76\,$\pm$\,0.06 & 105.99\,$\pm$\,2.28 \\
-\addlinespace[3pt]
-\multicolumn{6}{@{}l}{\textit{Oracle~21c EE}}\\*
-5M & 4.27\,$\pm$\,0.05 & 1.88\,$\pm$\,0.01 & 4.83\,$\pm$\,0.02 & 3.10\,$\pm$\,0.02 & 7.42\,$\pm$\,0.03 \\
-10M & 8.78\,$\pm$\,0.00 & 3.65\,$\pm$\,0.02 & 9.95\,$\pm$\,0.11 & 6.22\,$\pm$\,0.01 & 15.25\,$\pm$\,0.12 \\
-20M & 18.05\,$\pm$\,0.08 & 7.22\,$\pm$\,0.02 & 20.55\,$\pm$\,0.05 & 12.55\,$\pm$\,0.05 & 31.18\,$\pm$\,0.12 \\
-40M & 48.89\,$\pm$\,0.41 & 23.54\,$\pm$\,0.63 & 54.54\,$\pm$\,0.66 & 35.98\,$\pm$\,0.45 & 78.75\,$\pm$\,0.72 \\
-80M & 100.55\,$\pm$\,1.16 & 46.08\,$\pm$\,1.26 & 111.99\,$\pm$\,1.15 & 71.67\,$\pm$\,1.11 & 160.26\,$\pm$\,1.43 \\
-160M & 226.56\,$\pm$\,2.02 & 103.42\,$\pm$\,3.83 & 243.30\,$\pm$\,4.42 & 153.30\,$\pm$\,3.38 & 335.53\,$\pm$\,4.38 \\
-227.9M & 355.62\,$\pm$\,8.88 & 183.46\,$\pm$\,9.08 & 371.81\,$\pm$\,8.03 & 255.91\,$\pm$\,7.55 & 498.04\,$\pm$\,9.54 \\
-\addlinespace[3pt]
-\multicolumn{6}{@{}l}{\textit{Trino~473 (disk connector)}}\\*
-5M & 10.58\,$\pm$\,0.17 & 4.15\,$\pm$\,0.18 & 10.90\,$\pm$\,0.32 & 7.20\,$\pm$\,0.09 & 16.05\,$\pm$\,0.05 \\
-10M & 19.17\,$\pm$\,0.17 & 8.00\,$\pm$\,0.14 & 22.70\,$\pm$\,0.51 & 14.19\,$\pm$\,0.10 & 32.72\,$\pm$\,0.34 \\
-20M & 39.75\,$\pm$\,0.39 & 15.89\,$\pm$\,0.08 & 45.53\,$\pm$\,0.15 & 29.04\,$\pm$\,0.09 & 70.32\,$\pm$\,0.06 \\
-40M & 79.35\,$\pm$\,0.49 & 29.75\,$\pm$\,0.06 & 94.96\,$\pm$\,0.47 & 58.31\,$\pm$\,0.22 & 144.54\,$\pm$\,2.84 \\
-80M & 163.39\,$\pm$\,0.86 & 57.13\,$\pm$\,0.14 & 191.85\,$\pm$\,0.39 & 115.97\,$\pm$\,0.24 & 287.75\,$\pm$\,0.55 \\
-160M & 364.58\,$\pm$\,2.02 & 111.17\,$\pm$\,0.65 & 423.30\,$\pm$\,1.02 & 253.00\,$\pm$\,6.50 & \textit{timeout} \\
-227.9M & 483.85\,$\pm$\,17.26 & 154.04\,$\pm$\,0.90 & 553.56\,$\pm$\,2.83 & 310.91\,$\pm$\,1.58 & \textit{timeout} \\
-\bottomrule
-\end{tabular}
-\end{adjustbox}
-\caption{Execution Time (seconds; mean\,$\pm$\,standard deviation [SD]) on the Amazon Reviews Corpus; \textit{timeout} marks a query that exceeded the 600-second budget}
-\label{tab:stress_volume}
-\end{table}
-
-\begin{table}[H]
-\centering\footnotesize
-
-\begin{adjustbox}{max width=\textwidth}
-\begin{tabular}{@{\extracolsep{\fill}}lccccc}
-\toprule
-\textbf{Dataset Size} & \texttt{simple\_sequence} & \texttt{alternation} & \texttt{quantified} & \texttt{optional\_pattern} & \texttt{complex\_nested} \\
-\midrule
-\multicolumn{6}{@{}l}{\textit{Proposed engine}}\\*
-5M & 0.66 & 0.59 & 0.75 & 0.80 & 0.77 \\
-10M & 1.26 & 1.21 & 1.44 & 1.52 & 1.47 \\
-20M & 2.53 & 2.45 & 2.84 & 3.06 & 3.03 \\
-40M & 4.93 & 4.78 & 5.57 & 6.00 & 5.97 \\
-80M & 9.51 & 9.03 & 10.75 & 11.64 & 9.90 \\
-160M & 18.92 & 17.97 & 21.49 & 23.06 & 19.71 \\
-227.9M & 30.08 & 28.36 & 33.40 & 35.67 & 30.89 \\
-\addlinespace[3pt]
-\multicolumn{6}{@{}l}{\textit{Oracle~21c EE}}\\*
-5M & 15.49 & 15.49 & 15.50 & 15.50 & 15.50 \\
-10M & 15.25 & 15.28 & 15.28 & 15.28 & 15.26 \\
-20M & 15.74 & 15.73 & 15.76 & 15.72 & 15.88 \\
-40M & 17.18 & 17.19 & 17.36 & 17.39 & 17.40 \\
-80M & 19.78 & 19.94 & 19.99 & 19.93 & 19.99 \\
-160M & 25.63 & 25.63 & 25.63 & 25.70 & 25.69 \\
-227.9M & 27.02 & 26.87 & 26.98 & 27.72 & 27.71 \\
-\addlinespace[3pt]
-\multicolumn{6}{@{}l}{\textit{Trino~473 (disk connector)}}\\*
-5M & 13.32 & 13.35 & 13.38 & 13.39 & 13.40 \\
-10M & 13.59 & 13.60 & 13.61 & 13.62 & 13.83 \\
-20M & 13.88 & 13.90 & 13.92 & 14.12 & 16.23 \\
-40M & 18.99 & 20.48 & 21.45 & 22.86 & 27.20 \\
-80M & 25.31 & 30.07 & 38.40 & 47.51 & 47.55 \\
-160M & 30.60 & 39.23 & 47.87 & 47.97 & \textit{timeout} \\
-227.9M & 37.83 & 47.46 & 47.48 & 36.42 & \textit{timeout} \\
-\bottomrule
-\end{tabular}
-\end{adjustbox}
-\caption{Mean sampled absolute peak footprint (GiB) on Amazon Reviews;
-\textit{timeout} denotes an incomplete query.}
-\label{tab:stress_mem}
-\end{table}
 
 \end{document}
